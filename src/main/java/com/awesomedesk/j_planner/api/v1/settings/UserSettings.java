@@ -47,6 +47,11 @@ public class UserSettings {
     @Column(name = "slot_minutes", nullable = false)
     private int slotMinutes;
 
+    /** 월간·PC 주간의 ISO 주차 표시 (D-130, 기본 표시) */
+    @Column(name = "show_week_numbers", nullable = false, length = 1)
+    @Convert(converter = BooleanToStringConverter.class)
+    private boolean showWeekNumbers;
+
     @Column(name = "dark_mode", nullable = false, length = 1)
     @Convert(converter = BooleanToStringConverter.class)
     private boolean darkMode;
@@ -69,6 +74,7 @@ public class UserSettings {
         this.startView = r.startView();
         this.timeFormat = r.timeFormat();
         this.slotMinutes = r.slotMinutes();
+        this.showWeekNumbers = r.showWeekNumbers();
         this.darkMode = r.darkMode();
         this.colorTheme = r.colorTheme();
         this.sidebarOpen = r.sidebarOpen();

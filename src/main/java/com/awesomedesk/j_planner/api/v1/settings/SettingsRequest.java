@@ -21,6 +21,9 @@ public record SettingsRequest(
     @NotNull(message = "칸 간격을 고르세요.")
     Integer slotMinutes,
 
+    @NotNull(message = "주차 표시를 켜거나 끄세요.")
+    Boolean showWeekNumbers,
+
     @NotNull(message = "다크 모드를 켜거나 끄세요.")
     Boolean darkMode,
 
