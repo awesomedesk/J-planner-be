@@ -286,6 +286,32 @@ class US32UserDataAcceptanceTest extends AcceptanceTest {
         assertThat(db.queryForObject("SELECT content_enc FROM diaries WHERE diary_date = '2026-09-27'", byte[].class)).isEqualTo(corrupt);
     }
 
+    @Test
+    @DisplayName("D-130: V12가 기존 회원의 설정 행에 주차 표시 '켬'(Y)을 채우고 다른 설정은 그대로 둔다. 새 회원 행도 기본 Y, Y·N 말고는 거부")
+    void v12AddsShowWeekNumbers(@Value("${spring.datasource.url}") String url,
+                                @Value("${spring.datasource.username}") String username,
+                                @Value("${spring.datasource.password}") String password) {
+        DriverManagerDataSource dataSource = new DriverManagerDataSource(url.replaceFirst("/jp_test\\?", "/jp_test_migration?"), username, password);
+        JdbcTemplate db = new JdbcTemplate(dataSource);
+        Flyway v1 = flyway(dataSource, "1");
+        v1.clean();
+        v1.migrate();
+        flyway(dataSource, "11").migrate();
+        long admin = db.queryForObject("SELECT user_id FROM users", Long.class);
+        db.update("UPDATE user_settings SET dark_mode = 'Y', week_start_day = 'MON' WHERE user_id = ?", admin);
+
+        flyway(dataSource, "latest").migrate();
+
+        assertThat(db.queryForMap("SELECT show_week_numbers, dark_mode, week_start_day FROM user_settings WHERE user_id = ?", admin))
+            .containsEntry("show_week_numbers", "Y").containsEntry("dark_mode", "Y").containsEntry("week_start_day", "MON");
+        db.update("INSERT INTO users (email, name, status) VALUES ('new@test.local', '새 회원', 'ACTIVE')");
+        long member = db.queryForObject("SELECT user_id FROM users WHERE email = 'new@test.local'", Long.class);
+        db.update("INSERT INTO user_settings (user_id) VALUES (?)", member);
+        assertThat(db.queryForObject("SELECT show_week_numbers FROM user_settings WHERE user_id = ?", String.class, member)).isEqualTo("Y");
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> db.update("UPDATE user_settings SET show_week_numbers = 'X' WHERE user_id = ?", member))
+            .isInstanceOf(org.springframework.dao.DataAccessException.class);
+    }
+
     /** 처음 설계 V10의 원문 표시(첫 바이트 0) + UTF-8 */
     private static byte[] marked(String text) {
         byte[] utf8 = text.getBytes(StandardCharsets.UTF_8);

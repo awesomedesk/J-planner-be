@@ -31,7 +31,8 @@ class US26US27SettingsAcceptanceTest extends AcceptanceTest {
             .andExpect(jsonPath("$.timetableStartHour").doesNotExist())
             .andExpect(jsonPath("$.timetableEndHour").doesNotExist())
             .andExpect(jsonPath("$.darkMode").value(false))
-            .andExpect(jsonPath("$.colorTheme").value("GREEN"));
+            .andExpect(jsonPath("$.colorTheme").value("GREEN"))
+            .andExpect(jsonPath("$.showWeekNumbers").value(true));
     }
 
     @Test
@@ -72,6 +73,36 @@ class US26US27SettingsAcceptanceTest extends AcceptanceTest {
             .andExpect(status().isCreated());
         postJson("/api/v1/todos", "{\"title\":\"주간\",\"type\":\"WEEK\",\"startDate\":\"2026-09-20\",\"endDate\":\"2026-09-26\"}")
             .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    @DisplayName("D-130: 주차 표시(showWeekNumbers) — 기본 켬, 끄고 켜면 저장되고 다시 읽어도 유지, 다른 항목을 바꿔도 그대로")
+    void showWeekNumbers() throws Exception {
+        getJson(URL).andExpect(jsonPath("$.showWeekNumbers").value(true));
+
+        patchJson(URL, "{\"showWeekNumbers\":false}").andExpect(status().isOk())
+            .andExpect(jsonPath("$.showWeekNumbers").value(false));
+        getJson(URL).andExpect(jsonPath("$.showWeekNumbers").value(false));
+
+        patchJson(URL, "{\"weekStartDay\":\"MON\",\"darkMode\":true}").andExpect(status().isOk());
+        getJson(URL).andExpect(jsonPath("$.showWeekNumbers").value(false))
+            .andExpect(jsonPath("$.weekStartDay").value("MON"));
+
+        patchJson(URL, "{\"showWeekNumbers\":true}").andExpect(status().isOk());
+        getJson(URL).andExpect(jsonPath("$.showWeekNumbers").value(true));
+    }
+
+    @Test
+    @DisplayName("D-130: 주차 표시는 켬/끔만 — null·문자열은 400(showWeekNumbers)이고 저장 안 됨. 이 항목을 모르는 예전 화면이 다른 항목만 바꿔도 주차 표시는 그대로")
+    void showWeekNumbersValidation() throws Exception {
+        patchJson(URL, "{\"showWeekNumbers\":null}").andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.errors[0].field").value("showWeekNumbers"));
+        patchJson(URL, "{\"showWeekNumbers\":\"no\"}").andExpect(status().isBadRequest());
+        getJson(URL).andExpect(jsonPath("$.showWeekNumbers").value(true));
+
+        patchJson(URL, "{\"showWeekNumbers\":false}").andExpect(status().isOk());
+        patchJson(URL, "{\"colorTheme\":\"GRAY\"}").andExpect(status().isOk());
+        getJson(URL).andExpect(jsonPath("$.showWeekNumbers").value(false));
     }
 
     @Test
