@@ -62,7 +62,7 @@ The project uses Gradle with wrapper scripts (`gradlew` for Unix/Mac, `gradlew.b
   - `common/`
     - `auth/` - `AuthUser` (logged-in member, Spring Security principal; name = user_id), `AuthUserArgumentResolver`, `DeviceSessions` (login session = device: new session id on login, max 10 devices, log out others — **the only place that logs a member in**, password and Google alike), `SessionPolicyInterceptor` (30-day max, re-check suspension every minute), `Reauthentication` (session attribute, 5 minutes, `require` → 403 `REAUTH_REQUIRED`)
     - `audit/` - `AuditLogger` → `audit_logs` (no email/password/body in it). `log/EmailMasker` for logs
-    - `mail/` - `AuthMailer` (account mails). Only `LoggingAuthMailer` for now (fake: logs the link, **not created in `prd`** so prod cannot start without a real mailer). Real sending (Amazon SES) comes with the domain/deploy work (D-074)
+    - `mail/` - `AuthMailer` (account mails). Only `LoggingAuthMailer` for now (fake: logs the link, **not created in `prd`** so prod cannot start without a real mailer). Real sending (Amazon SES) comes with the domain/deploy work (D-074). `MailMetricsAspect` turns any RuntimeException from a mailer into `MailDeliveryException` (type + cause class name only — no address/link/token in the logged exception); callers keep their try/catch
     - `ratelimit/` - `RateLimits` (Redis fixed-window counters `jp:rl:<rule>:<hash>`; `hit` → 429, `tryHit` → false)
     - `api/` - `JsonMergePatch` (PATCH per RFC 7396), `RequestValidator`, `DateRanges` (62-day query limit), `Positions` (move/reorder), `PositionRequest`
     - `error/` - Error handling: `ErrorCode`, `ApiException`, `GlobalExceptionHandler` (RFC 9457 Problem Details)
