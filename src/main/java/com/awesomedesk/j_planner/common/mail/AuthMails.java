@@ -7,6 +7,7 @@ import java.util.regex.Pattern;
  * 계정 메일 10종의 문안 (#333, D-138). 문안의 기준은 product {@code 35-mail-copy.md} — 문서와 함께 고친다.
  * 발송 업체와 상관없는 순수 함수: 값을 받아 {@link AuthMail}만 만들고 보내지 않는다. 메서드 이름 = {@link AuthMailer}의 {@code send…}에서 send를 뺀 것.
  * <ul>
+ *   <li>가입 인증 메일에는 이름을 쓰지 않는다: 아직 주인이 확인되지 않은 주소라, 이름 칸에 적은 광고·링크가 남에게 전달될 수 있다</li>
  *   <li>글자만 있는 메일이라 HTML 이스케이프를 하지 않는다. HTML 메일을 더하면 이름을 이스케이프해야 한다</li>
  *   <li>이름은 첫 줄에만, 링크는 한 줄에 링크만. 제목에는 이름·이메일·링크를 넣지 않는다</li>
  * </ul>
@@ -25,11 +26,12 @@ public final class AuthMails {
     private AuthMails() {
     }
 
+    /** @param name 쓰지 않는다 (위 설명). {@link AuthMailer}와 모양을 맞추려고 받는다 */
     public static AuthMail signupVerification(String to, String name, String link) {
-        return mail(to, name, "이메일을 인증해 주세요",
+        return mail(to, null, "이메일을 인증해 주세요",
             "아래 링크를 누르면 가입이 끝나요.",
             link,
-            "링크는 24시간 동안 한 번만 쓸 수 있어요.",
+            "링크는 가입을 신청한 때부터 24시간 동안 한 번만 쓸 수 있어요.",
             "가입한 적이 없다면 이 메일을 무시해 주세요. 인증하지 않으면 계정이 만들어지지 않아요.");
     }
 
