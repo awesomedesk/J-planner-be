@@ -57,6 +57,11 @@ dependencies {
     testImplementation 'org.springframework.boot:spring-boot-starter-security-test'
     // 응답이 API 명세(08-openapi.yaml)와 맞는지 자동 대조
     testImplementation 'com.atlassian.oai:swagger-request-validator-mockmvc:3.0.0'
+    constraints {
+        testImplementation('com.google.guava:guava:33.7.2-android') {
+            because '위 도구가 가져오는 32.1.3의 CVE-2026-102554 (테스트 전용, #474). 도구가 33.7.2 이상을 쓰면 지운다'
+        }
+    }
     testImplementation 'org.springframework.boot:spring-boot-starter-webmvc-test'
     testImplementation 'org.springframework.boot:spring-boot-starter-data-jpa-test'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
