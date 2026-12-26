@@ -1,9 +1,12 @@
 package com.awesomedesk.j_planner.config;
 
 import com.awesomedesk.j_planner.common.auth.DeviceSessions;
+import com.awesomedesk.j_planner.common.auth.SessionLifetimeFilter;
 import com.awesomedesk.j_planner.common.auth.SessionPolicyInterceptor;
+import jakarta.servlet.DispatcherType;
 import java.time.Clock;
 import java.time.Duration;
+import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -11,6 +14,7 @@ import org.springframework.session.data.redis.config.ConfigureRedisAction;
 import org.springframework.session.data.redis.config.annotation.web.http.EnableRedisIndexedHttpSession;
 import org.springframework.session.web.http.CookieSerializer;
 import org.springframework.session.web.http.DefaultCookieSerializer;
+import org.springframework.session.web.http.SessionRepositoryFilter;
 
 /**
  * 로그인 유지 = 서버 세션 (Spring Session + Redis, 08-api-design.md 13-1, D-061).
@@ -45,6 +49,16 @@ public class SessionConfig {
     @Bean
     public SessionPolicyInterceptor sessionPolicyInterceptor(JdbcTemplate jdbc, DeviceSessions deviceSessions, Clock clock) {
         return new SessionPolicyInterceptor(jdbc, deviceSessions, clock);
+    }
+
+    /** Spring Session 필터 바로 다음 — Spring Security 필터에서 끝나는 요청(구글 연결 등)이 세션을 읽을 때도 거치게 */
+    @Bean
+    public FilterRegistrationBean<SessionLifetimeFilter> sessionLifetimeFilter(Clock clock) {
+        FilterRegistrationBean<SessionLifetimeFilter> registration =
+            new FilterRegistrationBean<>(new SessionLifetimeFilter(clock, MAX_AGE, Duration.ofSeconds(IDLE_SECONDS)));
+        registration.setOrder(SessionRepositoryFilter.DEFAULT_ORDER + 1);
+        registration.setDispatcherTypes(DispatcherType.REQUEST, DispatcherType.ASYNC, DispatcherType.ERROR);
+        return registration;
     }
 
     @Bean

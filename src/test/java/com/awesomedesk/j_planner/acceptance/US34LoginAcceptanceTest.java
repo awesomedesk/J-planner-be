@@ -308,6 +308,16 @@ class US34LoginAcceptanceTest extends BrowserAcceptanceTest {
     }
 
     @Test
+    @DisplayName("13-1: Redis 기록도 로그인부터 30일까지만 — 20일째에 쓰면 남은 수명이 14일이 아니라 10일이다 (#333)")
+    void recordGoneAfterThirtyDays() throws Exception {
+        Browser b = loggedIn(ADMIN_EMAIL, ADMIN_PASSWORD, "198.51.100.24");
+        String sessionKey = redis.keys("jp:session:sessions:*").stream().filter(k -> !k.contains(":expires:")).findFirst().orElseThrow();
+        clock.advance(Duration.ofDays(20));
+        b.get(ME).andExpect(status().isOk());
+        assertThat(redis.getExpire(sessionKey)).isBetween(Duration.ofDays(10).minusMinutes(1).toSeconds(), Duration.ofDays(10).plusMinutes(5).toSeconds());
+    }
+
+    @Test
     @DisplayName("13-1·정지: 로그인한 채로 정지되면 1분 안에 그 세션이 끊긴다 (정지를 풀어도 그 세션은 다시 로그인해야 함)")
     void suspendedWhileLoggedIn() throws Exception {
         Browser b = loggedIn(OTHER_EMAIL, OTHER_PASSWORD, "198.51.100.23");
