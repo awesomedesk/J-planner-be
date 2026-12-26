@@ -312,6 +312,35 @@ class US32UserDataAcceptanceTest extends AcceptanceTest {
             .isInstanceOf(org.springframework.dao.DataAccessException.class);
     }
 
+    @Test
+    @DisplayName("#333: V13이 이미 휴면인 회원의 구글 이메일을 dormant_profiles로 옮긴다 — 활성 회원·구글 없는 휴면 회원·이메일·이름·옮긴 시각은 그대로. 예전 코드의 휴면 전환 SQL도 그대로 된다")
+    void v13MovesDormantGoogleEmail(@Value("${spring.datasource.url}") String url,
+                                    @Value("${spring.datasource.username}") String username,
+                                    @Value("${spring.datasource.password}") String password) {
+        DriverManagerDataSource dataSource = new DriverManagerDataSource(url.replaceFirst("/jp_test\\?", "/jp_test_migration?"), username, password);
+        JdbcTemplate db = new JdbcTemplate(dataSource);
+        Flyway v1 = flyway(dataSource, "1");
+        v1.clean();
+        v1.migrate();
+        flyway(dataSource, "12").migrate();
+        db.update("INSERT INTO users (user_id, email, name, status, dormant_at) VALUES (101, NULL, NULL, 'DORMANT', '2026-01-02 04:10:00'),"
+            + " (102, NULL, NULL, 'DORMANT', '2026-01-02 04:10:00'), (103, 'active@test.local', '활성', 'ACTIVE', NULL)");
+        db.update("INSERT INTO dormant_profiles (user_id, email, name, moved_at) VALUES (101, 'a@test.local', '가', '2026-01-02 04:10:00'),"
+            + " (102, 'b@test.local', '나', '2026-01-02 04:10:00')");
+        db.update("INSERT INTO user_identities (user_id, provider, provider_subject, email_at_link, linked_at) VALUES"
+            + " (101, 'GOOGLE', 'sub-101', 'a@gmail.com', '2025-01-01 00:00:00'), (103, 'GOOGLE', 'sub-103', 'active@gmail.com', '2025-01-01 00:00:00')");
+
+        flyway(dataSource, "latest").migrate();
+
+        assertThat(db.queryForList("SELECT CONCAT_WS('|', user_id, email, name, moved_at, COALESCE(google_email, '-')) FROM dormant_profiles ORDER BY user_id", String.class))
+            .containsExactly("101|a@test.local|가|2026-01-02 04:10:00|a@gmail.com", "102|b@test.local|나|2026-01-02 04:10:00|-");
+        assertThat(db.queryForList("SELECT CONCAT_WS('|', user_id, provider_subject, COALESCE(email_at_link, '-'), linked_at) FROM user_identities ORDER BY user_id", String.class))
+            .containsExactly("101|sub-101|-|2025-01-01 00:00:00", "103|sub-103|active@gmail.com|2025-01-01 00:00:00");
+
+        // 예전 코드(V13 전)의 휴면 전환 SQL — 새 칸을 몰라도 실패하지 않는다
+        assertThat(db.update("INSERT INTO dormant_profiles (user_id, email, name, moved_at) SELECT user_id, email, name, NOW() FROM users WHERE user_id = 103")).isEqualTo(1);
+    }
+
     /** 처음 설계 V10의 원문 표시(첫 바이트 0) + UTF-8 */
     private static byte[] marked(String text) {
         byte[] utf8 = text.getBytes(StandardCharsets.UTF_8);

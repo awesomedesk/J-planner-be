@@ -377,6 +377,76 @@ class US38DormantAcceptanceTest extends BrowserAcceptanceTest {
         b.login(KIM, "brand-new-password-678").andExpect(status().isOk()).andExpect(jsonPath("$.restored").value(true));
     }
 
+    // ------------------------------------------------------------------ 구글 이메일 분리 (#333, D-061)
+
+    @Test
+    @DisplayName("AC1: 휴면이 되면 연결된 구글 이메일도 dormant_profiles로 옮기고 user_identities 칸은 비운다 — 구글 번호(sub)·연결 시각은 그대로. 비밀번호로 로그인하면 돌아오고 분리 보관 행은 없어진다")
+    void googleEmailMovesAndReturns() throws Exception {
+        linkGoogle(kim, "google-sub-kim", "kim.other@gmail.com");
+        Map<String, Object> before = identity(kim);
+
+        makeDormant(kim);
+
+        assertThat(profile(kim)).containsEntry("email", KIM).containsEntry("google_email", "kim.other@gmail.com");
+        Map<String, Object> dormant = identity(kim);
+        assertThat(dormant.get("email_at_link")).isNull();
+        assertThat(dormant.get("provider_subject")).isEqualTo("google-sub-kim");
+        assertThat(dormant.get("linked_at")).isEqualTo(before.get("linked_at"));
+
+        Browser b = browser("203.0.113.40").withCsrf();
+        b.login(KIM, PW).andExpect(status().isOk()).andExpect(jsonPath("$.restored").value(true));
+        assertThat(identity(kim)).isEqualTo(before);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM dormant_profiles", Integer.class)).isZero();
+        b.get(ME + "/identities").andExpect(status().isOk()).andExpect(jsonPath("$[0].email").value("kim.other@gmail.com"));
+    }
+
+    @Test
+    @DisplayName("AC1: 휴면 중에도 구글 번호로 찾아 로그인되고, 구글 이메일이 돌아온다. 다시 휴면이 되면 또 옮긴다")
+    void googleLoginReturnsGoogleEmail() throws Exception {
+        GoogleUser user = new GoogleUser("google-sub-kim", "kim.other@gmail.com", true, "김");
+        linkGoogle(kim, user.sub(), user.email());
+        makeDormant(kim);
+        Browser b = browser("203.0.113.41");
+        assertThat(callback(b, start(b), user)).isEqualTo(FE + "/?restored=1");
+        assertThat(identity(kim)).containsEntry("email_at_link", "kim.other@gmail.com");
+
+        makeDormant(kim);
+        assertThat(profile(kim)).containsEntry("google_email", "kim.other@gmail.com");
+        assertThat(identity(kim).get("email_at_link")).isNull();
+    }
+
+    @Test
+    @DisplayName("AC1: 구글을 연결하지 않은 회원과 다른 회원의 구글 이메일은 그대로")
+    void onlyThatMembersGoogleEmailMoves() {
+        long lee = createUser("lee@test.local");
+        linkGoogle(lee, "google-sub-lee", "lee@gmail.com");
+        makeDormant(kim);
+        assertThat(profile(kim).get("google_email")).isNull();
+        assertThat(identity(lee)).containsEntry("email_at_link", "lee@gmail.com");
+    }
+
+    @Test
+    @DisplayName("되돌림(롤백) 대비: 예전 코드가 휴면으로 바꿔 구글 이메일이 제자리에 남은 회원도, 로그인하면 그 값을 지우지 않는다")
+    void restoreKeepsEmailLeftByOldCode() {
+        linkGoogle(kim, "google-sub-kim", "kim.other@gmail.com");
+        makeDormant(kim);
+        jdbc.update("UPDATE dormant_profiles SET google_email = NULL WHERE user_id = ?", kim);
+        jdbc.update("UPDATE user_identities SET email_at_link = 'kim.other@gmail.com' WHERE user_id = ?", kim);
+        assertThat(dormancy.recordLogin(kim, new MockHttpServletRequest()).restored()).isTrue();
+        assertThat(identity(kim)).containsEntry("email_at_link", "kim.other@gmail.com");
+    }
+
+    @Test
+    @DisplayName("AC1: 휴면 4년 뒤 삭제하면 분리 보관한 구글 이메일과 구글 연결도 남지 않는다")
+    void googleEmailDeletedAfterFourYears() {
+        linkGoogle(kim, "google-sub-kim", "kim.other@gmail.com");
+        makeDormant(kim);
+        jdbc.update("UPDATE users SET dormant_at = ? WHERE user_id = ?", now().minusYears(4), kim);
+        dormancy.run();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM dormant_profiles", Integer.class)).isZero();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM user_identities", Integer.class)).isZero();
+    }
+
     // ------------------------------------------------------------------ 같은 이메일
 
     @Test
@@ -453,6 +523,19 @@ class US38DormantAcceptanceTest extends BrowserAcceptanceTest {
 
     private LocalDateTime now() {
         return LocalDateTime.now(clock).withNano(0);
+    }
+
+    private void linkGoogle(long userId, String sub, String email) {
+        jdbc.update("INSERT INTO user_identities (user_id, provider, provider_subject, email_at_link, linked_at) VALUES (?, 'GOOGLE', ?, ?, ?)",
+            userId, sub, email, now().minusYears(2));
+    }
+
+    private Map<String, Object> identity(long userId) {
+        return jdbc.queryForMap("SELECT provider_subject, email_at_link, linked_at FROM user_identities WHERE user_id = ?", userId);
+    }
+
+    private Map<String, Object> profile(long userId) {
+        return jdbc.queryForMap("SELECT email, name, google_email FROM dormant_profiles WHERE user_id = ?", userId);
     }
 
     private void lastLogin(long userId, LocalDateTime at) {
