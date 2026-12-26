@@ -22,8 +22,8 @@ import org.springframework.transaction.support.TransactionTemplate;
  * 휴면 (US-38, D-061·D-069, 07 11-2). 기준 = 마지막 로그인(없으면 가입 시각).
  * <ol>
  *   <li>1년 되기 30일 전: 안내 메일 한 번 ({@code dormant_notice_sent_at})</li>
- *   <li>1년 지나고 안내 30일 뒤: 휴면 — 이메일·이름을 {@code dormant_profiles}로 옮기고 users 칸은 비움, 모든 기기 로그아웃, 남은 메일 링크 무효.
- *       비밀번호·구글 연결·작성 데이터는 그대로 (다시 로그인해 복원할 때 필요)</li>
+ *   <li>1년 지나고 안내 30일 뒤: 휴면 — 이메일·이름과 연결된 구글 이메일(#333)을 {@code dormant_profiles}로 옮기고 원래 칸은 비움, 모든 기기 로그아웃, 남은 메일 링크 무효.
+ *       비밀번호·구글 연결(번호 sub)·작성 데이터는 그대로 (다시 로그인해 복원할 때 필요)</li>
  *   <li>휴면 4년 뒤: 탈퇴와 같은 순서로 모두 삭제</li>
  * </ol>
  * 정지(suspended_at)는 건드리지 않는다 — 정지된 회원도 휴면은 진행 (D-069). 복원은 비밀번호·연결된 구글로 로그인했을 때({@link #recordLogin}).
@@ -130,7 +130,9 @@ public class DormantAccounts {
             if (locked.isEmpty()) {
                 return false;
             }
-            jdbc.update("INSERT INTO dormant_profiles (user_id, email, name, moved_at) SELECT user_id, email, name, ? FROM users WHERE user_id = ?", now, userId);
+            jdbc.update("INSERT INTO dormant_profiles (user_id, email, name, google_email, moved_at) SELECT u.user_id, u.email, u.name, i.email_at_link, ?"
+                + " FROM users u LEFT JOIN user_identities i ON i.user_id = u.user_id AND i.provider = 'GOOGLE' WHERE u.user_id = ?", now, userId);
+            jdbc.update("UPDATE user_identities SET email_at_link = NULL WHERE user_id = ? AND provider = 'GOOGLE'", userId);
             jdbc.update("UPDATE users SET email = NULL, name = NULL, status = 'DORMANT', dormant_at = ?, updated_at = ? WHERE user_id = ?", now, now, userId);
             jdbc.update("DELETE FROM auth_tokens WHERE user_id = ?", userId); // 남은 메일 링크 무효 = 삭제 (#353)
             // 행을 잡고 있는 동안 기기 로그아웃 — 끝난 뒤에 하면 그 사이 복원 로그인한 새 세션까지 끊는다 (PO #7 2차 3번)
@@ -173,7 +175,7 @@ public class DormantAccounts {
 
     /**
      * 로그인 성공(비밀번호·연결된 구글 = 재인증)을 기록한다 — 세션을 만들기 <b>전에</b> 부른다. 정지 확인은 부르는 쪽이 먼저 한다 (정지 중이면 복원하지 않음).
-     * 회원 행을 잠그고: 휴면이면 이메일·이름을 돌려놓고, 마지막 로그인 시각을 남기고 휴면 안내 기록을 지운다 (휴면 전환과 겹쳐도 한쪽이 기다림).
+     * 회원 행을 잠그고: 휴면이면 이메일·이름·구글 이메일을 돌려놓고, 마지막 로그인 시각을 남기고 휴면 안내 기록을 지운다 (휴면 전환과 겹쳐도 한쪽이 기다림).
      *
      * 비밀번호 확인과 이 기록 사이에 회원이 지워졌으면(휴면 4년 삭제) 아무것도 하지 않고 {@code exists=false} — 부르는 쪽은 세션을 만들지 말고 로그인 실패로 (PO #7 2차 2번).
      */
@@ -186,6 +188,9 @@ public class DormantAccounts {
             MemberEmails.Contact profile = jdbc.query("SELECT email, name FROM dormant_profiles WHERE user_id = ?",
                 rs -> rs.next() ? new MemberEmails.Contact(rs.getString("email"), rs.getString("name")) : null, userId);
             if (profile != null) {
+                // 분리 보관한 값이 있을 때만 — 예전 코드가 휴면으로 바꾼 회원은 구글 이메일이 제자리에 남아 있다 (#333)
+                jdbc.update("UPDATE user_identities i JOIN dormant_profiles d ON d.user_id = i.user_id SET i.email_at_link = d.google_email"
+                    + " WHERE i.user_id = ? AND i.provider = 'GOOGLE' AND d.google_email IS NOT NULL", userId);
                 jdbc.update("DELETE FROM dormant_profiles WHERE user_id = ?", userId);
                 jdbc.update("UPDATE users SET email = ?, name = ?, status = 'ACTIVE', dormant_at = NULL, updated_at = ? WHERE user_id = ?",
                     profile.email(), profile.name(), now, userId);
