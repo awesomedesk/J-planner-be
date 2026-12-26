@@ -45,7 +45,7 @@ class AuthMailsTest {
             new Copy("signupVerification", name -> AuthMails.signupVerification(TO, name, LINK), "이메일을 인증해 주세요", List.of(
                 "아래 링크를 누르면 가입이 끝나요.",
                 LINK,
-                "링크는 24시간 동안 한 번만 쓸 수 있어요.",
+                "링크는 가입을 신청한 때부터 24시간 동안 한 번만 쓸 수 있어요.",
                 "가입한 적이 없다면 이 메일을 무시해 주세요. 인증하지 않으면 계정이 만들어지지 않아요.")),
             new Copy("passwordReset", name -> AuthMails.passwordReset(TO, name, LINK), "비밀번호를 다시 정해 주세요", List.of(
                 "아래 링크에서 새 비밀번호를 정할 수 있어요.",
@@ -82,6 +82,11 @@ class AuthMailsTest {
                 "직접 로그인하지 않았다면 바로 비밀번호를 바꿔 주세요.")));
     }
 
+    /** 가입 인증만 이름을 쓰지 않는다 — 남의 주소로 가입하며 이름 칸에 넣은 광고가 전달되지 않게 (35 문서 1절) */
+    private static String greeting(Copy copy, String name) {
+        return "signupVerification".equals(copy.mail()) ? "안녕하세요." : name + "님, 안녕하세요.";
+    }
+
     /** 첫 줄 + 빈 줄 + 본문 + 빈 줄 + 끝맺음 */
     private static String expected(String greeting, List<String> body) {
         return greeting + "\n\n" + String.join("\n", body) + "\n\n이 메일은 보내기 전용이에요.\nJ's Planner\n";
@@ -94,7 +99,7 @@ class AuthMailsTest {
         AuthMail mail = copy.compose().apply(NAME);
         assertThat(mail.to()).isEqualTo(TO);
         assertThat(mail.subject()).isEqualTo("[J's Planner] " + copy.subject());
-        assertThat(mail.text()).isEqualTo(expected("김하나님, 안녕하세요.", copy.body()));
+        assertThat(mail.text()).isEqualTo(expected(greeting(copy, NAME), copy.body()));
     }
 
     @ParameterizedTest(name = "{0}")
@@ -123,7 +128,7 @@ class AuthMailsTest {
         for (String separator : List.of("\n", "\r\n", "\r", "\t", "\0", "\u000B", "\f", "\u001B", "\u007F", "\u0085", "\u2028", "\u2029", "\u202E", "\u2066")) {
             AuthMail mail = copy.compose().apply("김" + separator + "Bcc: x@example.com");
             assertThat(mail.subject()).isEqualTo(normal.subject());
-            assertThat(mail.text()).isEqualTo(expected("김 Bcc: x@example.com님, 안녕하세요.", copy.body()));
+            assertThat(mail.text()).isEqualTo(expected(greeting(copy, "김 Bcc: x@example.com"), copy.body()));
         }
     }
 
@@ -134,8 +139,16 @@ class AuthMailsTest {
         for (String name : List.of("<b>굵게</b><img src=x onerror=alert(1)>", "가".repeat(5000), "👨‍👩‍👧 가족", "%s {link} $1 \\n")) {
             AuthMail mail = copy.compose().apply(name);
             assertThat(mail.subject()).isEqualTo("[J's Planner] " + copy.subject());
-            assertThat(mail.text()).isEqualTo(expected(name + "님, 안녕하세요.", copy.body()));
+            assertThat(mail.text()).isEqualTo(expected(greeting(copy, name), copy.body()));
         }
+    }
+
+    @Test
+    @DisplayName("가입 인증 메일에는 이름 칸에 적은 것이 어디에도 나오지 않는다 (광고·링크 전달 방지)")
+    void signupMailNeverCarriesName() {
+        String ad = "공짜 https://ad.example.com 클릭";
+        assertThat(AuthMails.signupVerification(TO, ad, LINK)).isEqualTo(AuthMails.signupVerification(TO, NAME, LINK));
+        assertThat(AuthMails.signupVerification(TO, ad, LINK).text()).startsWith("안녕하세요.\n").doesNotContain("ad.example.com", "공짜");
     }
 
     @ParameterizedTest(name = "{0}")
