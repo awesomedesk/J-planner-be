@@ -16,6 +16,7 @@ import com.awesomedesk.j_planner.api.v1.auth.google.GoogleSignupService;
 import com.awesomedesk.j_planner.common.auth.AuthUser;
 import com.awesomedesk.j_planner.common.auth.DeviceSessions;
 import com.awesomedesk.j_planner.common.auth.SessionLifetimeFilter;
+import com.awesomedesk.j_planner.common.auth.SessionStoreErrors;
 import com.awesomedesk.j_planner.common.error.GlobalExceptionHandler;
 import com.awesomedesk.j_planner.common.error.ProblemWriter;
 import com.awesomedesk.j_planner.support.CapturedLogs;
@@ -23,6 +24,8 @@ import jakarta.servlet.Filter;
 import jakarta.servlet.RequestDispatcher;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.Cookie;
+import java.io.PrintWriter;
+import java.io.StringWriter;
 import java.sql.SQLException;
 import java.time.Clock;
 import java.time.Duration;
@@ -36,6 +39,7 @@ import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.EnableAspectJAutoProxy;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.UncategorizedSQLException;
 import org.springframework.mock.web.MockHttpServletResponse;
@@ -47,6 +51,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.servlet.mvc.method.annotation.ExceptionHandlerExceptionResolver;
 
 /**
  * 컨트롤러에 닿기 전(필터)에서 난 예외가 <b>앱 안에서</b> 어디까지 가고 무엇을 남기는지 (US-44, #333 PO 댓글 8222909513).
@@ -54,14 +59,14 @@ import org.springframework.web.bind.annotation.RestController;
  * <p>
  * 이 시험은 서블릿 서버(톰캣)를 띄우지 않는다: 여기서 "밖으로 나간다"는 것은 앱이 예외를 서버에 넘긴다는 뜻까지다.
  * 서버가 그 뒤 무엇을 출력하는지는 확인하지 않는다 (미검수).
- * "남은 곳" 시험은 지금 원문이 남는 사실을 적어 둔 것이다 — 고치면 이 시험도 함께 바꾼다.
  */
 @WebMvcTest(controllers = FilterErrorBoundaryTest.TestController.class,
     properties = {"app.auth.google.client-id=synthetic", "app.auth.google.client-secret=synthetic",
         "app.auth.google.authorization-uri=https://google.example.com/auth", "app.auth.google.token-uri=https://google.example.com/token",
         "app.auth.google.jwk-set-uri=https://google.example.com/certs", "app.auth.google.issuer=https://google.example.com",
         "app.web.base-url=https://jp.example.com"})
-@Import({FilterErrorBoundaryTest.TestController.class, FilterErrorBoundaryTest.Filters.class, SecurityConfig.class, GoogleOidcConfig.class, ProblemWriter.class})
+@Import({FilterErrorBoundaryTest.TestController.class, FilterErrorBoundaryTest.Filters.class, SecurityConfig.class, GoogleOidcConfig.class, ProblemWriter.class,
+    SessionStoreErrors.class})
 class FilterErrorBoundaryTest {
 
     private static final String VALUE = "kim.synthetic@example.com";
@@ -105,6 +110,10 @@ class FilterErrorBoundaryTest {
         private boolean onRead;
         private boolean onSave;
 
+        private static IllegalStateException storeError(String what) {
+            return new IllegalStateException(what + VALUE, new SQLException(VALUE, "HY000", 1205)); // 겹친 원인에도 값
+        }
+
         ThrowingSessions() {
             super(new ConcurrentHashMap<>());
         }
@@ -112,7 +121,7 @@ class FilterErrorBoundaryTest {
         @Override
         public MapSession findById(String id) {
             if (onRead) {
-                throw new IllegalStateException("읽기 실패 " + VALUE);
+                throw storeError("읽기 실패 ");
             }
             return super.findById(id);
         }
@@ -120,13 +129,14 @@ class FilterErrorBoundaryTest {
         @Override
         public void save(MapSession session) {
             if (onSave) {
-                throw new IllegalStateException("저장 실패 " + VALUE);
+                throw storeError("저장 실패 ");
             }
             super.save(session);
         }
     }
 
     @TestConfiguration
+    @EnableAspectJAutoProxy
     static class Filters {
 
         @Bean
@@ -172,36 +182,49 @@ class FilterErrorBoundaryTest {
     }
 
     @Test
-    @DisplayName("세션 읽기 실패: 앱 처리기를 거치지 않고 예외가 원문째 서버로 넘어간다. 앱 로그에는 값이 없다(TRACE까지)")
+    @DisplayName("세션 읽기 실패: 앱 처리기를 거치지 않고 예외가 서버로 넘어간다(성공으로 바꾸지 않음). 넘어가는 예외와 앱 로그(TRACE까지)에 원문이 없다")
     void sessionReadError() {
         sessions.onRead = true;
 
         Throwable out = catchThrowable(() -> mvc.perform(get("/api/v1/anything").cookie(new Cookie("SESSION", "c3ludGhldGlj"))));
 
-        assertHandedOver(out, "읽기 실패");
+        assertHandedOver(out, "ThrowingSessions.findById(");
     }
 
     @Test
-    @DisplayName("본문 없는 응답 뒤 세션 저장 실패: 역시 예외가 원문째 서버로 넘어가고 앱 로그에는 값이 없다")
+    @DisplayName("본문 없는 응답 뒤 세션 저장 실패: 역시 예외가 서버로 넘어가고, 넘어가는 예외와 앱 로그에 원문이 없다")
     void sessionSaveErrorAfterEmptyResponse() {
         sessions.onSave = true;
 
         Throwable out = catchThrowable(() -> mvc.perform(get("/test/session-empty")));
 
-        assertHandedOver(out, "저장 실패");
+        assertHandedOver(out, "ThrowingSessions.save(");
     }
 
     @Test
-    @DisplayName("남은 곳 ①: 본문을 쓰다 세션 저장이 거듭 실패하면 서버로 넘어가고, 스프링 MVC가 WARN으로 원문을 남긴다 (우리 처리기의 기록에는 없음)")
+    @DisplayName("본문을 쓰다 세션 저장이 거듭 실패: 예외는 서버로 넘어가고, 스프링 MVC의 WARN에는 원문 없이 종류·코드·발생 위치만")
     void sessionSaveErrorWhileWritingBody() {
         sessions.onSave = true;
 
         Throwable out = catchThrowable(() -> mvc.perform(get("/test/session")));
 
-        assertThat(out).isNotNull().hasStackTraceContaining("저장 실패 " + VALUE);
-        assertThat(logs.of(GlobalExceptionHandler.class, Level.ERROR)).contains("Unhandled exception").doesNotContain(VALUE);
-        assertThat(logs.whoLogged(VALUE)).filteredOn(line -> !line.startsWith("TRACE")) // 디스패처의 TRACE는 어느 환경에서도 켜지 않는다
-            .containsExactly("WARN org.springframework.web.servlet.mvc.method.annotation.ExceptionHandlerExceptionResolver");
+        assertSafe(out, "ThrowingSessions.save(");
+        assertThat(logs.whoLogged(VALUE)).isEmpty();
+        assertThat(logs.of(GlobalExceptionHandler.class, Level.ERROR)).contains("Unhandled exception", "ThrowingSessions.save(");
+        assertThat(logs.of(ExceptionHandlerExceptionResolver.class, Level.WARN)) // 스프링의 기록은 그대로 켜 둔다
+            .contains("Failure in @ExceptionHandler", "IllegalStateException", "HY000", "1205", "ThrowingSessions.save(");
+    }
+
+    @Test
+    @DisplayName("구글 로그인 시작 중 세션 저장 실패: 구글로 보내지 않고, 응답·로그·넘어가는 예외에 원문이 없다")
+    void googleStartWithSessionError() {
+        sessions.onSave = true;
+
+        Throwable out = catchThrowable(() -> mvc.perform(get("/api/v1/auth/google")));
+
+        assertSafe(out, "ThrowingSessions.save(");
+        assertThat(logs.whoLogged(VALUE)).isEmpty();
+        assertThat(logs.of(OAuth2AuthorizationRequestRedirectFilter.class, Level.ERROR)).contains("Authorization Request failed", "ThrowingSessions.save(");
     }
 
     @Test
@@ -252,9 +275,17 @@ class FilterErrorBoundaryTest {
         assertThat(logs.whoLogged(VALUE)).isEmpty();
     }
 
-    private void assertHandedOver(Throwable out, String message) {
-        assertThat(out).isNotNull().hasStackTraceContaining(message + " " + VALUE);
+    private void assertHandedOver(Throwable out, String where) {
+        assertSafe(out, where);
         assertThat(logs.whoLogged(VALUE)).isEmpty();
         assertThat(logs.of(GlobalExceptionHandler.class, Level.ERROR)).isEmpty();
+    }
+
+    /** 실패는 그대로 전달되고(삼키지 않음), 원인 사슬·suppressed까지 값이 없고, 원인 찾기 정보는 있다 */
+    private static void assertSafe(Throwable out, String where) {
+        assertThat(out).isNotNull();
+        StringWriter text = new StringWriter();
+        out.printStackTrace(new PrintWriter(text));
+        assertThat(text.toString()).doesNotContain(VALUE).contains("IllegalStateException", "SQLState HY000", "1205", where);
     }
 }
