@@ -14,7 +14,8 @@ import java.util.regex.Pattern;
  * ({@code Duplicate entry '<이메일>' for key 'users.…'}), 우리·라이브러리 예외 메시지에도 이름·주소·본문 조각이 섞일 수 있다 (US-44, #333).
  * <ul>
  *   <li>{@link #of}: 한 줄 — {@code DuplicateKeyException (SQLState 23000, 오류 1062, 키 users.uk_users_email)}</li>
- *   <li>{@link #safe}: 발생 위치까지 필요할 때 {@code log.error("…", ErrorSummary.safe(e))} — 원인마다 요약과 스택, 메시지는 없음</li>
+ *   <li>{@link #safe}: 발생 위치까지 필요할 때 {@code log.error("…", ErrorSummary.safe(e))} — 원인마다 요약과 스택, 메시지는 없음.
+ *       스프링이 잡아서 스스로 기록하는 자리에는 {@code throw ErrorSummary.safe(e)}로 바꿔 던진다</li>
  * </ul>
  */
 public final class ErrorSummary {
@@ -30,6 +31,9 @@ public final class ErrorSummary {
 
     /** 예외 종류 + 안전한 코드 (없으면 원인 중 SQLException의 코드) */
     public static String of(Throwable error) {
+        if (error instanceof LoggedError copy) {
+            return copy.getMessage();
+        }
         String type = error.getClass().getSimpleName();
         if (error instanceof LogSafe) {
             return withDetail(type, error);
@@ -43,7 +47,10 @@ public final class ErrorSummary {
     }
 
     /** 메시지를 뺀 사본: 원인마다 클래스 이름·안전한 코드·원래 스택. suppressed는 옮기지 않는다 */
-    public static Throwable safe(Throwable error) {
+    public static RuntimeException safe(Throwable error) {
+        if (error instanceof LoggedError already) {
+            return already;
+        }
         LoggedError copy = null;
         for (Throwable t : causes(error).reversed()) {
             copy = new LoggedError(withDetail(t.getClass().getName(), t), t.getStackTrace(), copy);

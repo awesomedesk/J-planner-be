@@ -3,6 +3,7 @@ package com.awesomedesk.j_planner.api.v1.auth.google;
 import com.awesomedesk.j_planner.common.auth.AuthUser;
 import com.awesomedesk.j_planner.common.auth.AuthUserArgumentResolver;
 import com.awesomedesk.j_planner.common.error.ApiException;
+import com.awesomedesk.j_planner.common.log.ErrorSummary;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.security.oauth2.client.registration.ClientRegistrationRepository;
 import org.springframework.security.oauth2.client.web.DefaultOAuth2AuthorizationRequestResolver;
@@ -45,8 +46,17 @@ class GoogleAuthorizationRequests implements OAuth2AuthorizationRequestResolver 
         }));
     }
 
+    /** 예상 못 한 예외(DB 등)는 스프링 시큐리티 필터가 잡아 메시지째 ERROR로 남기고 500으로 끝낸다 — 메시지를 뺀 사본으로 바꿔 던진다 (US-44, #333) */
     @Override
     public OAuth2AuthorizationRequest resolve(HttpServletRequest request) {
+        try {
+            return start(request);
+        } catch (RuntimeException e) {
+            throw ErrorSummary.safe(e);
+        }
+    }
+
+    private OAuth2AuthorizationRequest start(HttpServletRequest request) {
         if (!"GET".equals(request.getMethod()) || !properties.configured()) {
             return null;
         }
