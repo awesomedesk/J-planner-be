@@ -1,11 +1,11 @@
 #!/bin/bash
 # qa-env.sh 모의 검증 (#489). 진짜 Docker·Gradle·서버·DB·Redis를 쓰지 않는다:
 # 임시 HOME과 임시 저장소를 만들고, docker·java·curl·lsof와 gradlew를 가짜로 바꿔 끝까지 돌린다.
-#   mock-test.sh          모두 (서로 상관없는 묶음 5개를 동시에, 묶음마다 임시 폴더가 따로)
-#   mock-test.sh <묶음>   하나만: up test grants address failure
+#   mock-test.sh          모두 (서로 상관없는 묶음 6개를 동시에, 묶음마다 임시 폴더가 따로)
+#   mock-test.sh <묶음>   하나만: up test grants purge address failure
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
-PARTS="up test grants address failure"
+PARTS="up test grants purge address failure"
 if [ $# -eq 0 ]; then
   OUT="$(mktemp -d "${TMPDIR:-/tmp}/qa-env-mock-out.XXXXXX")"
   trap 'rm -rf -- "${OUT:?}"' EXIT
@@ -73,6 +73,14 @@ case "$1" in
     case "$*" in
       *"sh jp_app "*)
         case "$*" in
+          *"SELECT YEAR(NOW())"*) cat "$MOCK/now-not-spoofed" 2>/dev/null || echo 1 ;;
+          *"purge_old_audit_logs(1)"*) echo "ERROR 1318 (42000)" >&2; exit 1 ;;
+          *"DROP PROCEDURE"*|*"ALTER PROCEDURE"*) echo "ERROR 1370 (42000)" >&2; exit 1 ;;
+          *"CREATE PROCEDURE"*) echo "ERROR 1044 (42000)" >&2; exit 1 ;;
+          *"CALL jp.purge_old_audit_logs()"*)
+            if [ -e "$MOCK/revoked" ] && [ ! -e "$MOCK/hold-ignored" ]; then echo "ERROR 1370 (42000)" >&2; exit 1; fi
+            if [ -e "$MOCK/batch" ]; then rm "$MOCK/batch"; echo 1000; else echo 1; fi
+            case "$*" in *"SELECT @@SESSION.time_zone"*) echo "+14:00" ;; esac ;;
           *"UPDATE jp.audit_logs"*|*"DELETE FROM jp.audit_logs"*|*"TRUNCATE"*|*"DROP TABLE"*|*"flyway_schema_history"*)
             [ ! -e "$MOCK/audit-writable" ] || exit 0
             [ ! -e "$MOCK/other-error" ] || { echo "ERROR 2003 (HY000): Can't connect" >&2; exit 1; }
@@ -82,6 +90,11 @@ case "$1" in
       *"FROM information_schema.columns"*) printf 'todos\ttodo_id\t`todo_id`,`title`\nusers\tuser_id\t`user_id`,`email`\n' ;;
       *"installed_by"*) cat "$MOCK/installed" 2>/dev/null || echo "$(find "$HOME/.jp-qa/test/src/src/main/resources/db/migration" -name 'V*.sql' | wc -l | tr -d ' ') 0" ;;
       *processlist*) echo 3 ;;
+      *"account_locked"*) cat "$MOCK/unlocked" 2>/dev/null || echo "Y DEFINER" ;;
+      *"WITH RECURSIVE"*) touch "$MOCK/batch" ;;
+      *"REVOKE EXECUTE"*) touch "$MOCK/revoked" ;;
+      *"GRANT EXECUTE"*) rm "$MOCK/revoked" ;;
+      *"GROUP_CONCAT(event"*) cat "$MOCK/purge-left" 2>/dev/null || echo "QA_PURGE_KEEP,QA_PURGE_NEW" ;;
       *"COUNT(DISTINCT event)"*) cat "$MOCK/events" 2>/dev/null || echo 3 ;;
       *"FROM jp.users"*) echo 0 ;;
       *"redis-cli ping"*) echo PONG ;;
@@ -218,7 +231,8 @@ check "비밀번호가 화면·인자·결과에 없음" no_password_in "$T/out"
 line() { grep -n -m1 -- "$1" "$2" | cut -d: -f1; }
 before() { local a b; a="$(line "$1" "$3")"; b="$(line "$2" "$3")"; [ -n "$a" ] && [ -n "$b" ] && [ "$a" -lt "$b" ]; }
 check "권한 확인 통과를 알림" grep -q 'DB 권한 확인 통과' "$T/out"
-check "권한 SQL 3개를 순서대로 적용" test "$(grep -c -- '^--끝' "$MOCK/grants.sql")" = 3
+check "권한 SQL 4개를 순서대로 적용" test "$(grep -c -- '^--끝' "$MOCK/grants.sql")" = 4
+check "정리 프로시저는 jp_app 권한 뒤에" before "ON jp.audit_logs TO 'jp_app'" "PROCEDURE jp.purge_old" "$MOCK/grants.sql"
 check "계정 → jp_migrate → jp_app 순서" before "CREATE USER IF NOT EXISTS 'jp_app'" "TO 'jp_migrate'" "$MOCK/grants.sql"
 check "jp_app 권한은 마지막" before "TO 'jp_migrate'" "TO 'jp_app'" "$MOCK/grants.sql"
 check "비밀번호 자리표시자를 모두 채움" not grep -q '^[^-].*\${' "$MOCK/grants.sql"
@@ -236,6 +250,12 @@ done
 for path in /auth/signup /auth/signup/verify /auth/login /memos /me/reauth /me; do
   check "앱으로 해 봄: $path" grep -q "http://127.0.0.1:18090/api/v1$path\$" "$MOCK/curl.log"
 done
+for sql in "SET timestamp = UNIX_TIMESTAMP() + 315360000; CALL" "SET timestamp = 1; CALL" "SET time_zone = '+14:00'; CALL" "SET time_zone = '-13:59'; CALL" \
+  "SET timestamp = UNIX_TIMESTAMP() + 315360000, time_zone = '+14:00'; CALL" 'DROP PROCEDURE' 'ALTER PROCEDURE' 'purge_old_audit_logs(1)'; do
+  check "시각 속이기·바꾸기 시도: $sql" grep -qF -- "$sql" "$MOCK/docker.log"
+done
+check "앱의 정리 작업을 켜서 확인" grep -qx 'APP_RETENTION_AUDIT_LOGS_ENABLED=true' "$MOCK/server.jp_app.env"
+check "정리 확인을 알림" grep -q '최근 기록은 남음' "$T/out"
 check "메일의 토큰으로 인증" grep -q '"token":"mock-mail-token"' "$MOCK/bodies"
 check "회원 비밀번호·토큰이 명령 인자에 없음" not grep -qE 'password|mock-mail-token|mock-csrf' "$MOCK/curl.log"
 
@@ -245,7 +265,6 @@ check "권한 확인 뒤 up 서버는 그대로" kill -0 "$SERVER"
 qa down
 fi
 
-if [ "$PART" = grants ]; then
 grants_stop() { # $1 = 상황 파일, $2 = 내용, $3 = 설명
   fresh; printf '%s\n' "$2" > "$MOCK/$1"
   check "$3: 실패로 끝남" not qa test
@@ -253,6 +272,7 @@ grants_stop() { # $1 = 상황 파일, $2 = 내용, $3 = 설명
   check "$3: 정리됨" count_is 0
   check "$3: 서버도 꺼짐" not pgrep -f "$T/.jp-qa/test/server/app.jar"
 }
+if [ "$PART" = grants ]; then
 grants_stop audit-writable 1 "jp_app이 audit_logs를 고칠 수 있음"
 grants_stop other-error 1 "권한이 아닌 다른 오류로 막힘"
 grants_stop todos-denied 1 "다른 테이블을 지울 수 없음"
@@ -260,6 +280,14 @@ grants_stop grant-fails 1 "권한 SQL 실패"
 grants_stop installed "12 0" "마이그레이션이 덜 됨"
 grants_stop events 2 "감사 기록이 빠짐"
 grants_stop api-fails 1 "가입 요청 실패"
+fi
+
+if [ "$PART" = purge ]; then
+grants_stop purge-left "QA_PURGE_NEW" "1년이 안 된 기록이 지워짐"
+grants_stop purge-left "QA_PURGE_KEEP,QA_PURGE_NEW,QA_PURGE_OLD" "1년 지난 기록이 안 지워짐"
+grants_stop now-not-spoofed 0 "시각 속이기가 시험에서 걸리지 않음"
+grants_stop hold-ignored 1 "권한을 거둬도 정리가 됨"
+grants_stop unlocked "N DEFINER" "프로시저 주인이 잠기지 않음"
 fi
 
 if [ "$PART" = grants ]; then
