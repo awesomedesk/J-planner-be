@@ -23,6 +23,7 @@ import jakarta.servlet.Filter;
 import jakarta.servlet.RequestDispatcher;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.Cookie;
+import java.sql.SQLException;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.concurrent.ConcurrentHashMap;
@@ -36,6 +37,9 @@ import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
+import org.springframework.jdbc.UncategorizedSQLException;
+import org.springframework.mock.web.MockHttpServletResponse;
+import org.springframework.security.oauth2.client.web.OAuth2AuthorizationRequestRedirectFilter;
 import org.springframework.session.MapSession;
 import org.springframework.session.MapSessionRepository;
 import org.springframework.session.web.http.SessionRepositoryFilter;
@@ -201,16 +205,35 @@ class FilterErrorBoundaryTest {
     }
 
     @Test
-    @DisplayName("남은 곳 ②: 구글 연결 시작 확인 중 예상 못 한 예외는 스프링 시큐리티 필터가 500으로 끝내고 ERROR로 원문을 남긴다. 서버로 넘어가지는 않는다")
-    void googleStartError() throws Exception {
-        doThrow(new IllegalStateException("확인 실패 " + VALUE)).when(accounts).checkConnect(anyLong(), any());
+    @DisplayName("구글 연결 시작 확인 중 예상 못 한 예외: 구글로 보내지 않고 500, 로그에는 원문 없이 종류·오류 번호·발생 위치만")
+    void googleConnectStartError() throws Exception {
+        doThrow(dbError()).when(accounts).checkConnect(anyLong(), any());
 
-        String body = mvc.perform(get("/api/v1/me/identities/google/connect").with(authentication(new AuthUser(1L).toAuthentication())))
-            .andExpect(status().isInternalServerError()).andReturn().getResponse().getContentAsString();
+        assertGoogleStartFailsSafely("/api/v1/me/identities/google/connect");
+    }
 
-        assertThat(body).doesNotContain(VALUE);
-        assertThat(logs.whoLogged(VALUE))
-            .containsExactly("ERROR org.springframework.security.oauth2.client.web.OAuth2AuthorizationRequestRedirectFilter");
+    @Test
+    @DisplayName("구글 재인증 시작 확인 중 예상 못 한 예외: 구글로 보내지 않고 500, 로그에는 원문 없이 종류·오류 번호·발생 위치만")
+    void googleReauthStartError() throws Exception {
+        doThrow(dbError()).when(accounts).checkReauth(anyLong());
+
+        assertGoogleStartFailsSafely("/api/v1/me/reauth/google");
+    }
+
+    private static RuntimeException dbError() {
+        return new UncategorizedSQLException("조회", "SELECT … '" + VALUE + "'", new SQLException("확인 실패 " + VALUE, "HY000", 1205));
+    }
+
+    private void assertGoogleStartFailsSafely(String path) throws Exception {
+        MockHttpServletResponse response = mvc.perform(get(path).with(authentication(new AuthUser(1L).toAuthentication())))
+            .andExpect(status().isInternalServerError()).andReturn().getResponse();
+
+        assertThat(response.getRedirectedUrl()).isNull();
+        assertThat(response.getContentAsString() + response.getErrorMessage()).doesNotContain(VALUE);
+        assertThat(logs.whoLogged(VALUE)).isEmpty();
+        assertThat(logs.of(OAuth2AuthorizationRequestRedirectFilter.class, Level.ERROR)) // 스프링 시큐리티의 기록은 그대로 켜 둔다
+            .contains("Authorization Request failed", "UncategorizedSQLException", "java.sql.SQLException", "HY000", "1205",
+                "GoogleAuthorizationRequests.java:", "FilterErrorBoundaryTest.dbError(");
     }
 
     @Test
