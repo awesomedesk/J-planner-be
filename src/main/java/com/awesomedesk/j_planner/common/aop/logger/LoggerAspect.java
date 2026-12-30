@@ -1,5 +1,6 @@
 package com.awesomedesk.j_planner.common.aop.logger;
 
+import com.awesomedesk.j_planner.common.log.ErrorSummary;
 import java.lang.reflect.Method;
 import java.time.temporal.Temporal;
 import java.util.Collection;
@@ -48,7 +49,7 @@ public class LoggerAspect {
         try {
             result = joinPoint.proceed();
         } catch (Throwable t) {
-            log.warn("{} {} - error: {}", type, method, t.toString());
+            log.warn("{} {} - error: {}", type, method, ErrorSummary.of(t)); // 메시지에는 입력값이 섞인다 (#333)
             throw t;
         }
         if (enabled) {

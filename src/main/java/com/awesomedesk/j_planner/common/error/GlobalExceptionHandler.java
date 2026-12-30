@@ -1,5 +1,6 @@
 package com.awesomedesk.j_planner.common.error;
 
+import com.awesomedesk.j_planner.common.log.ErrorSummary;
 import jakarta.servlet.http.HttpServletRequest;
 import java.net.URI;
 import java.util.ArrayList;
@@ -78,11 +79,11 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
         return ResponseEntity.status(code.getStatus()).body(problem);
     }
 
-    /** DB 제약 위반(동시에 같은 이름·같은 날 일기 저장 등) → 409 CONFLICT. SQL 내용은 로그에만 */
+    /** DB 제약 위반(동시에 같은 이름·같은 날 일기 저장 등) → 409 CONFLICT. 오류 원문에는 입력값(이메일 등)이 있어 로그에도 요약만 (#333) */
     @ExceptionHandler(org.springframework.dao.DataIntegrityViolationException.class)
     public ResponseEntity<ProblemDetail> handleDataIntegrityViolation(
         org.springframework.dao.DataIntegrityViolationException ex, HttpServletRequest request) {
-        log.warn("Data integrity violation: {} {} - {}", request.getMethod(), request.getRequestURI(), ex.getMostSpecificCause().getMessage());
+        log.warn("Data integrity violation: {} {} - {}", request.getMethod(), request.getRequestURI(), ErrorSummary.of(ex));
         ErrorCode code = ErrorCode.CONFLICT;
         ProblemDetail problem = problem(code.getStatus(), code, code.getDefaultDetail(), List.of(), request.getRequestURI());
         return ResponseEntity.status(code.getStatus()).body(problem);
