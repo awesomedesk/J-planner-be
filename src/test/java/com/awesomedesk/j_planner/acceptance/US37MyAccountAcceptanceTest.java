@@ -106,6 +106,7 @@ class US37MyAccountAcceptanceTest extends BrowserAcceptanceTest {
         b.get(ME).andExpect(status().isOk());
         putJson(b, EMAIL, "{\"email\":\"new@test.local\"}").andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("REAUTH_REQUIRED"));
         b.postJson(REAUTH, "{\"password\":\"" + PW + "\"}").andExpect(status().isTooManyRequests());
+        assertThat(audits(kim)).filteredOn(a -> a.equals("REAUTH_FAILED {\"method\": \"PASSWORD\"}")).hasSize(5); // #499
     }
 
     @Test
@@ -119,6 +120,7 @@ class US37MyAccountAcceptanceTest extends BrowserAcceptanceTest {
         assertThat(mailer.sentTo("new.kim@test.local", "EMAIL_CHANGE").getFirst().link()).startsWith(EMAIL_LINK);
         assertThat(mailer.sentTo(KIM, "EMAIL_CHANGE_NOTICE")).hasSize(1);
         b.get(ME).andExpect(jsonPath("$.email").value(KIM));
+        assertThat(audits(kim)).contains("EMAIL_CHANGE_REQUESTED"); // #499, 주소는 넣지 않는다
         login(KIM, PW, "203.0.113.4");
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM auth_tokens WHERE user_id = ? AND purpose = 'EMAIL_CHANGE' AND new_email = 'new.kim@test.local'",
             Integer.class, kim)).isEqualTo(1);
@@ -274,6 +276,8 @@ class US37MyAccountAcceptanceTest extends BrowserAcceptanceTest {
         GoogleUser other = new GoogleUser("google-sub-other", "other@gmail.com", true, "남");
         assertThat(callback(g, start(g, REAUTH_GOOGLE), other, Tamper.NONE)).isEqualTo(FE + "/me?error=GOOGLE_ACCOUNT_MISMATCH");
         assertThat(callback(g, start(g, REAUTH_GOOGLE), hong, Tamper.STALE_AUTH_TIME)).isEqualTo(FE + "/me?error=GOOGLE_FAILED");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM audit_logs WHERE event = 'REAUTH_FAILED' AND detail LIKE '%GOOGLE%'",
+            Integer.class)).as("재인증 실패 기록 (#499)").isEqualTo(2);
         g.get(ME).andExpect(status().isOk());
         putJson(g, PASSWORD, "{\"newPassword\":\"" + NEW_PW + "\"}").andExpect(status().isForbidden());
         assertThat(userCount()).isEqualTo(3);
