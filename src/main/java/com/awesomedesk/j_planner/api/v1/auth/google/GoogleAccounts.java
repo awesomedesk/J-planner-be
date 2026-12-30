@@ -187,11 +187,13 @@ public class GoogleAccounts {
     String reauth(long userId, GoogleProfile google, java.time.Instant authTime, HttpServletRequest http) {
         Long owner = identities.findUserBySubject(google.sub());
         if (owner == null || owner != userId) {
+            audit.user(userId, AuditEvent.REAUTH_FAILED, http, GOOGLE_METHOD);
             return GoogleFlow.GOOGLE_ACCOUNT_MISMATCH;
         }
         java.time.Instant now = java.time.Instant.now();
         if (authTime == null || authTime.isBefore(now.minus(Reauthentication.VALID_FOR)) || authTime.isAfter(now.plusSeconds(60))) {
             log.info("구글 재인증 거절: 구글에서 다시 로그인하지 않음(auth_time)");
+            audit.user(userId, AuditEvent.REAUTH_FAILED, http, GOOGLE_METHOD);
             return GoogleFlow.GOOGLE_FAILED;
         }
         reauthentication.mark(http);

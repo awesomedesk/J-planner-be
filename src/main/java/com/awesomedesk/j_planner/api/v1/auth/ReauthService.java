@@ -45,6 +45,7 @@ public class ReauthService {
         }
         if (!passwordVerifier.matches(password == null ? "" : password, passwordCredentials.findHash(userId))) {
             rateLimiter.recordFailure(email);
+            audit.user(userId, AuditEvent.REAUTH_FAILED, http, Map.of("method", "PASSWORD"));
             throw new ApiException(ErrorCode.REAUTH_FAILED, WRONG_PASSWORD, List.of(new FieldErrorDetail("password", WRONG_PASSWORD)));
         }
         rateLimiter.recordSuccess(email);

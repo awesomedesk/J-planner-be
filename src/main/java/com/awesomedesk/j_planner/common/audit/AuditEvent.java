@@ -18,6 +18,10 @@ public enum AuditEvent {
     IDENTITY_LINKED,
     /** 구글 연결 해제. detail {"provider":"GOOGLE"} (US-36) */
     IDENTITY_UNLINKED,
+    /** 재인증 실패 (내 계정 민감 작업 앞 확인). detail {"method":"PASSWORD"} 틀린 비밀번호, GOOGLE 다른 구글 계정·다시 로그인하지 않음 (#499) */
+    REAUTH_FAILED,
+    /** 이메일 변경 신청 (인증 링크를 만듦). 주소는 넣지 않는다 (#499) */
+    EMAIL_CHANGE_REQUESTED,
     /** 새 이메일 인증 끝 → 이메일 바뀜 (US-37) */
     EMAIL_CHANGED,
     /** 탈퇴. users 행을 지우기 전에 남긴다 (US-37). user_id만 남고 개인정보 없음. 휴면 4년 뒤 삭제는 actor SYSTEM + detail {"reason":"DORMANT_EXPIRED"} (US-38) */

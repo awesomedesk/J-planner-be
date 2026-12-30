@@ -114,6 +114,7 @@ public class EmailChangeService {
             jdbc.update("INSERT INTO auth_tokens (user_id, purpose, token_hash, new_email, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?)",
                 userId, PURPOSE, SignupTokens.hash(token), email, now.plus(LINK_LIFETIME), now);
         });
+        audit.user(userId, AuditEvent.EMAIL_CHANGE_REQUESTED, http, Map.of());
         sendQuietly(() -> mailer.sendEmailChange(email, name, webBaseUrl + VERIFY_PATH + token), email);
         if (current != null) {
             sendQuietly(() -> mailer.sendEmailChangeRequested(current, name), current);
