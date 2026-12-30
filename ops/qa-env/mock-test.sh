@@ -51,6 +51,7 @@ case "$1" in
     [ -n "${!env_name:-}" ] || { echo "mock: 비밀번호 환경 변수 없음" >&2; exit 1; }
     printf '%s\n' "${!env_name}" >> "$MOCK/passwords"
     mkdir -p "$MOCK/c/$id"; echo "$label" > "$MOCK/c/$id/label"; echo "$inner" > "$MOCK/c/$id/inner"
+    case "$args" in *--sysdate-is-now*) touch "$MOCK/c/$id/sysdate" ;; esac
     printf '%s' "$id" > "$cidfile"; echo "$id" ;;
   port)
     inner="$(cat "$MOCK/c/$2/inner")"
@@ -70,6 +71,15 @@ case "$1" in
       exit 0
     fi
     [ -d "$MOCK/c/$2" ] || exit 1
+    if [ -e "$MOCK/c/$2/sysdate" ]; then # --sysdate-is-now로 켠 MySQL (#512)
+      case "$*" in
+        *"YEAR(SYSDATE()) < 2000"*) cat "$MOCK/sysdate-option-off" 2>/dev/null || echo 1; exit ;;
+        *"CALL jp.purge_old_audit_logs()"*)
+          [ ! -e "$MOCK/sysdate-purges" ] || { echo 1; exit 0; }
+          echo "ERROR 1644 (45000) at line 1" >&2; exit 1 ;;
+        *"GROUP_CONCAT(event"*) cat "$MOCK/sysdate-left" 2>/dev/null || echo "QA_PURGE_KEEP,QA_PURGE_NEW,QA_PURGE_OLD"; exit ;;
+      esac
+    fi
     case "$*" in
       *"sh jp_app "*)
         case "$*" in
@@ -231,7 +241,7 @@ check "비밀번호가 화면·인자·결과에 없음" no_password_in "$T/out"
 line() { grep -n -m1 -- "$1" "$2" | cut -d: -f1; }
 before() { local a b; a="$(line "$1" "$3")"; b="$(line "$2" "$3")"; [ -n "$a" ] && [ -n "$b" ] && [ "$a" -lt "$b" ]; }
 check "권한 확인 통과를 알림" grep -q 'DB 권한 확인 통과' "$T/out"
-check "권한 SQL 4개를 순서대로 적용" test "$(grep -c -- '^--끝' "$MOCK/grants.sql")" = 4
+check "권한 SQL 4개, 이어서 sysdate-is-now MySQL에 2개" test "$(grep -c -- '^--끝' "$MOCK/grants.sql")" = 6
 check "정리 프로시저는 jp_app 권한 뒤에" before "ON jp.audit_logs TO 'jp_app'" "PROCEDURE jp.purge_old" "$MOCK/grants.sql"
 check "계정 → jp_migrate → jp_app 순서" before "CREATE USER IF NOT EXISTS 'jp_app'" "TO 'jp_migrate'" "$MOCK/grants.sql"
 check "jp_app 권한은 마지막" before "TO 'jp_migrate'" "TO 'jp_app'" "$MOCK/grants.sql"
@@ -255,6 +265,9 @@ for sql in "SET timestamp = UNIX_TIMESTAMP() + 315360000; CALL" "SET timestamp =
   check "시각 속이기·바꾸기 시도: $sql" grep -qF -- "$sql" "$MOCK/docker.log"
 done
 check "앱의 정리 작업을 켜서 확인" grep -qx 'APP_RETENTION_AUDIT_LOGS_ENABLED=true' "$MOCK/server.jp_app.env"
+check "--sysdate-is-now 확인을 알림" grep -q 'sysdate-is-now로 켠 MySQL' "$T/out"
+check "--sysdate-is-now MySQL은 포트를 열지 않음" not grep -qE '^run .* -p .*--sysdate-is-now' "$MOCK/docker.log"
+check "--sysdate-is-now MySQL도 메모리에만" grep -qE '^run .*--tmpfs /var/lib/mysql.*--sysdate-is-now' "$MOCK/docker.log"
 check "정리 확인을 알림" grep -q '최근 기록은 남음' "$T/out"
 check "메일의 토큰으로 인증" grep -q '"token":"mock-mail-token"' "$MOCK/bodies"
 check "회원 비밀번호·토큰이 명령 인자에 없음" not grep -qE 'password|mock-mail-token|mock-csrf' "$MOCK/curl.log"
@@ -287,6 +300,9 @@ grants_stop purge-left "QA_PURGE_NEW" "1년이 안 된 기록이 지워짐"
 grants_stop purge-left "QA_PURGE_KEEP,QA_PURGE_NEW,QA_PURGE_OLD" "1년 지난 기록이 안 지워짐"
 grants_stop now-not-spoofed 0 "시각 속이기가 시험에서 걸리지 않음"
 grants_stop hold-ignored 1 "권한을 거둬도 정리가 됨"
+grants_stop sysdate-purges 1 "sysdate-is-now인데 지움"
+grants_stop sysdate-left "QA_PURGE_KEEP" "sysdate-is-now에서 기록이 사라짐"
+grants_stop sysdate-option-off 0 "sysdate-is-now가 켜지지 않음"
 grants_stop unlocked "N DEFINER" "프로시저 주인이 잠기지 않음"
 fi
 

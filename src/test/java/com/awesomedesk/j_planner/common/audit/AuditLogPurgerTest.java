@@ -102,6 +102,20 @@ class AuditLogPurgerTest {
     }
 
     @Test
+    @DisplayName("켜져 있고 실제로 지우면 jp.retention.active{job=audit-logs}가 1, 꺼짐·개수만 세기는 0 — 앱이 켜질 때 바로 (#512)")
+    void activeGauge() {
+        for (boolean enabled : new boolean[] {true, false}) {
+            for (boolean dryRun : new boolean[] {true, false}) {
+                registry.clear();
+                purger(enabled, dryRun); // 회차를 돌리지 않는다
+                assertThat(gauge("jp.retention.active", "job", "audit-logs")).as("enabled=%s dry-run=%s", enabled, dryRun)
+                    .isEqualTo(enabled && !dryRun ? 1 : 0);
+            }
+        }
+        verifyNoInteractions(jdbc);
+    }
+
+    @Test
     @DisplayName("매일 05:10 KST. 기본·로컬·운영은 꺼짐, 테스트 서버는 개수만 세기")
     void settings() throws Exception {
         Scheduled schedule = AuditLogPurger.class.getMethod("purge").getAnnotation(Scheduled.class);
