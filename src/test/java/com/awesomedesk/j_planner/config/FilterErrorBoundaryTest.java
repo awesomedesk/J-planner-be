@@ -110,6 +110,12 @@ class FilterErrorBoundaryTest {
         private boolean onRead;
         private boolean onSave;
 
+        /** 프록시를 거쳐 부르므로 필드가 아니라 메서드로 정한다 */
+        public void fail(boolean read, boolean save) {
+            onRead = read;
+            onSave = save;
+        }
+
         private static IllegalStateException storeError(String what) {
             return new IllegalStateException(what + VALUE, new SQLException(VALUE, "HY000", 1205)); // 겹친 원인에도 값
         }
@@ -136,7 +142,7 @@ class FilterErrorBoundaryTest {
     }
 
     @TestConfiguration
-    @EnableAspectJAutoProxy
+    @EnableAspectJAutoProxy(proxyTargetClass = true) // Spring Boot 기본값과 같게
     static class Filters {
 
         @Bean
@@ -162,8 +168,7 @@ class FilterErrorBoundaryTest {
 
     @BeforeEach
     void watchLogs() {
-        sessions.onRead = false;
-        sessions.onSave = false;
+        sessions.fail(false, false);
         logs = new CapturedLogs();
     }
 
@@ -184,7 +189,7 @@ class FilterErrorBoundaryTest {
     @Test
     @DisplayName("세션 읽기 실패: 앱 처리기를 거치지 않고 예외가 서버로 넘어간다(성공으로 바꾸지 않음). 넘어가는 예외와 앱 로그(TRACE까지)에 원문이 없다")
     void sessionReadError() {
-        sessions.onRead = true;
+        sessions.fail(true, false);
 
         Throwable out = catchThrowable(() -> mvc.perform(get("/api/v1/anything").cookie(new Cookie("SESSION", "c3ludGhldGlj"))));
 
@@ -194,7 +199,7 @@ class FilterErrorBoundaryTest {
     @Test
     @DisplayName("본문 없는 응답 뒤 세션 저장 실패: 역시 예외가 서버로 넘어가고, 넘어가는 예외와 앱 로그에 원문이 없다")
     void sessionSaveErrorAfterEmptyResponse() {
-        sessions.onSave = true;
+        sessions.fail(false, true);
 
         Throwable out = catchThrowable(() -> mvc.perform(get("/test/session-empty")));
 
@@ -204,7 +209,7 @@ class FilterErrorBoundaryTest {
     @Test
     @DisplayName("본문을 쓰다 세션 저장이 거듭 실패: 예외는 서버로 넘어가고, 스프링 MVC의 WARN에는 원문 없이 종류·코드·발생 위치만")
     void sessionSaveErrorWhileWritingBody() {
-        sessions.onSave = true;
+        sessions.fail(false, true);
 
         Throwable out = catchThrowable(() -> mvc.perform(get("/test/session")));
 
@@ -218,7 +223,7 @@ class FilterErrorBoundaryTest {
     @Test
     @DisplayName("구글 로그인 시작 중 세션 저장 실패: 구글로 보내지 않고, 응답·로그·넘어가는 예외에 원문이 없다")
     void googleStartWithSessionError() {
-        sessions.onSave = true;
+        sessions.fail(false, true);
 
         Throwable out = catchThrowable(() -> mvc.perform(get("/api/v1/auth/google")));
 
