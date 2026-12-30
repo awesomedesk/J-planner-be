@@ -5,7 +5,7 @@ import java.time.LocalDate;
 /**
  * 계정 메일 보내기 (US-33 가입 인증, US-35 비밀번호 재설정·변경 알림, US-36 구글 연결·해제 알림, US-37 이메일 변경·탈퇴, US-38 휴면 안내·복원).
  * 보내는 주소는 설정 {@code app.mail.from} (D-074: no-reply@awesomedesk.co.kr 형식).
- * 지금은 로컬·테스트 서버용 {@link LoggingAuthMailer}(실제로 보내지 않음)뿐. 실제 발송(Amazon SES 서울 예정)은 도메인 구입·배포 준비 때.
+ * 지금은 실제로 보내지 않는다: 로컬 {@link LoggingAuthMailer}(로그), 테스트 서버 {@link CapturedAuthMailer}(시험용 메일함). 실제 발송(Amazon SES 서울 예정)은 도메인 구입·배포 준비 때.
  */
 public interface AuthMailer {
 

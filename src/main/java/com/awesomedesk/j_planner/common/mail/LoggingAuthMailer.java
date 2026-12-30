@@ -10,11 +10,11 @@ import org.springframework.stereotype.Component;
 /**
  * 가짜 메일 발송: 실제로 보내지 않고 로그에 남긴다 (D-074: 도메인 구입 전까지 로컬은 가짜 발송).
  * 로컬에서 가입을 시험할 때 로그의 링크를 브라우저에 붙여 넣는다.
- * <b>운영(prd)에서는 만들지 않는다</b> — 링크(토큰)가 로그에 남으면 안 되므로, 실제 발송 구현이 없으면 운영 서버가 켜지지 않게 한다.
+ * <b>로컬에서만 만든다</b> — 서버의 로그에 링크(토큰)가 남으면 안 된다. 테스트 서버(tst)는 {@link CapturedAuthMailer}, 운영(prd)은 실제 발송 구현이 없으면 켜지지 않는다 (#333).
  */
 @Slf4j
 @Component
-@Profile("!prd")
+@Profile("local & !tst & !prd")
 public class LoggingAuthMailer implements AuthMailer {
 
     private final String from;
