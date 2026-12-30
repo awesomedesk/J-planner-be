@@ -9,6 +9,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.awesomedesk.j_planner.common.crypto.DataCipher;
+import com.awesomedesk.j_planner.common.crypto.DataKeyCheck;
 import com.awesomedesk.j_planner.common.crypto.NotesEncryptor;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
@@ -206,6 +207,18 @@ class US41SecurityAcceptanceTest extends BrowserAcceptanceTest {
 
         b.get("/api/v1/diaries/" + TODAY).andExpect(status().isOk()).andExpect(jsonPath("$.content").value("비밀 일기 내용"));
         b.get("/api/v1/memos").andExpect(status().isOk()).andExpect(jsonPath("$[0].title").value("비밀 제목"));
+    }
+
+    @Test
+    @DisplayName("AC4: 지금 일기·메모를 읽을 수 없는 키로 켜면 시작을 멈춘다 — 맞는 키와 데이터 없는 DB는 켜진다 (#499)")
+    void wrongKeyStopsStartup() throws Exception {
+        DataCipher wrong = new DataCipher(java.util.Base64.getEncoder().encodeToString("synthetic-data-key-wrong-32bytes".getBytes(StandardCharsets.UTF_8)));
+        new DataKeyCheck(jdbc, wrong).afterPropertiesSet(); // 데이터 없음
+
+        loggedIn(KIM, PW, "198.51.100.62").postJson("/api/v1/memos", "{\"title\":\"제목만\"}").andExpect(status().isCreated());
+        new DataKeyCheck(jdbc, cipher).afterPropertiesSet();
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> new DataKeyCheck(jdbc, wrong).afterPropertiesSet())
+            .isInstanceOf(IllegalStateException.class).hasMessageContaining("JP_DATA_KEY");
     }
 
     @Test
