@@ -2,7 +2,7 @@
 # 격리 검수 환경 켜기·테스트·끄기 (#489). 설명과 사용법은 같은 폴더의 README.md
 #
 #   qa-env.sh up     전용 MySQL·Redis + BE main 서버 (127.0.0.1:18080)
-#   qa-env.sh test   따로 만든 임시 MySQL·Redis에서 전체 테스트, 끝나면 스스로 지움
+#   qa-env.sh test   따로 만든 임시 MySQL·Redis에서 전체 테스트와 DB 권한 확인, 끝나면 스스로 지움
 #   qa-env.sh down   위 둘이 만들어 남아 있는 것만 지움
 #
 # 지키는 것
@@ -23,6 +23,8 @@ MYSQL_IMAGE="mysql:8.4"
 REDIS_IMAGE="redis:8.2-alpine"
 SERVER_PORT=18080
 MANAGEMENT_PORT=18081
+GRANT_SERVER_PORT=18090      # test의 권한 확인 서버 — up과 함께 켤 수 있게 다른 포트
+GRANT_MANAGEMENT_PORT=18091
 WAIT_SECONDS="${JP_QA_WAIT_SECONDS:-180}"
 
 DIR=""          # 이번 실행의 폴더: $ROOT/up 또는 $ROOT/test
@@ -227,12 +229,12 @@ clean_env() {
     QA_DIR="$DIR" QA_MYSQL_PORT="$MYSQL_PORT" QA_REDIS_PORT="$REDIS_PORT" /bin/bash "$SELF" "$@"
 }
 
-connection_env() { # $1 = DB 이름
+connection_env() { # $1 = DB 이름, $2 = DB 계정 (없으면 root)
   local pw
   IFS= read -r pw
   [ -n "$pw" ] && [ -n "$QA_MYSQL_PORT" ] && [ -n "$QA_REDIS_PORT" ] || fail "전용 주소가 없습니다"
   export SPRING_DATASOURCE_URL="jdbc:mysql://127.0.0.1:$QA_MYSQL_PORT/$1?createDatabaseIfNotExist=true&useSSL=false&allowPublicKeyRetrieval=true&useUnicode=true&connectionTimeZone=Asia/Seoul&preserveInstants=false&sessionVariables=time_zone='%2B09:00'"
-  export SPRING_DATASOURCE_USERNAME=root SPRING_DATASOURCE_PASSWORD="$pw"
+  export SPRING_DATASOURCE_USERNAME="${2:-root}" SPRING_DATASOURCE_PASSWORD="$pw"
   export SPRING_DATA_REDIS_HOST=127.0.0.1 SPRING_DATA_REDIS_PORT="$QA_REDIS_PORT" SPRING_DATA_REDIS_PASSWORD="$pw"
 }
 
@@ -242,6 +244,19 @@ run_server() {
   export SERVER_ADDRESS=127.0.0.1 SERVER_PORT="$SERVER_PORT"
   export MANAGEMENT_SERVER_ADDRESS=127.0.0.1 JP_MANAGEMENT_PORT="$MANAGEMENT_PORT"
   cd "$QA_DIR/server" # .env와 logs/는 실행한 폴더 기준이다
+  exec java -jar "$1" < /dev/null
+}
+
+# 권한 확인용 서버 (#507). 배포 순서 그대로: jp_migrate로 켜면 마이그레이션, jp_app으로 켜면 Flyway 없이
+run_grant_server() { # $1 = jar, $2 = jp_migrate | jp_app
+  connection_env jp "$2"
+  SPRING_DATASOURCE_URL="${SPRING_DATASOURCE_URL/createDatabaseIfNotExist=true&/}" # jp_app에는 스키마를 만들 권한이 없다
+  [ "$2" = jp_migrate ] || export SPRING_FLYWAY_ENABLED=false
+  export APP_AUTH_HIBP_ENABLED=false # 외부 서비스에 묻지 않는다
+  export SPRING_PROFILES_ACTIVE=local JP_ADMIN_EMAIL=qa-admin@example.com JP_WEB_BASE_URL=http://localhost:3000
+  export SERVER_ADDRESS=127.0.0.1 SERVER_PORT="$GRANT_SERVER_PORT"
+  export MANAGEMENT_SERVER_ADDRESS=127.0.0.1 JP_MANAGEMENT_PORT="$GRANT_MANAGEMENT_PORT"
+  cd "$QA_DIR/server"
   exec java -jar "$1" < /dev/null
 }
 
@@ -256,7 +271,134 @@ run_gradle_jar() {
   exec ./gradlew bootJar --offline --no-daemon "-PopenapiSpec=$QA_DIR/spec/08-openapi.yaml" < /dev/null
 }
 
+# ------------------------------------------------------------------ DB 권한 확인 (#507) — 이 스크립트가 만든 임시 MySQL에만
+
+# 권한 SQL 파일 하나를 root로 실행. 비밀번호 자리표시자는 이번 실행의 값으로 채워 표준 입력으로만 넘긴다
+apply_grants() { # $1 = db/grants의 파일 이름
+  local sql app='${JP_APP_DB_PASSWORD}' migrate='${JP_MIGRATE_DB_PASSWORD}'
+  is_ours mysql || fail "권한을 적용할 임시 MySQL이 없습니다"
+  sql="$(cat "$DIR/src/db/grants/$1")" || fail "권한 파일 $1 이 없습니다"
+  sql="${sql//"$app"/$PW}"
+  sql="${sql//"$migrate"/$PW}"
+  # shellcheck disable=SC2016
+  printf '%s\n' "$sql" | docker exec -i "$(cid mysql)" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -h127.0.0.1 -uroot' > "$DIR/grants.out" 2>&1 \
+    || fail "권한 SQL $1 실행 실패: $(grep -m1 ERROR "$DIR/grants.out" | cut -c1-200 || true)"
+}
+
+query_as() { # $1 = 계정, $2 = SQL
+  # shellcheck disable=SC2016
+  docker exec "$(cid mysql)" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -h127.0.0.1 -u"$1" -N -B -e "$2"' sh "$1" "$2"
+}
+
+# '권한 없음'(1142)으로 막혀야 한다. 다른 오류로 실패한 것은 막힌 것으로 치지 않는다
+app_denied() {
+  local out
+  if out="$(query_as jp_app "$1" 2>&1)"; then fail "jp_app에게 막혀야 하는데 됐습니다: $1"; fi
+  case "$out" in
+    *"ERROR 1142 "*) ;;
+    *) fail "권한이 아닌 다른 이유로 실패했습니다: $1" ;;
+  esac
+}
+
+app_allowed() {
+  query_as jp_app "$1" >/dev/null 2>&1 || fail "jp_app이 할 수 있어야 하는데 막혔습니다: $1"
+}
+
+# 권한만 보는 문장(바꾸는 행 0개)으로 모든 서비스 테이블을 훑고, 감사 기록은 진짜 행으로 확인한다
+check_app_privileges() {
+  local tables table id columns count=0
+  # 계산 열(GENERATED)은 INSERT에 쓸 수 없어 뺀다. 첫 칸 = 고쳐 볼 열
+  tables="$(mysql_query "SET SESSION group_concat_max_len = 100000; SELECT c.table_name, SUBSTRING_INDEX(GROUP_CONCAT(c.column_name ORDER BY c.ordinal_position), ',', 1), GROUP_CONCAT(CONCAT('\`', c.column_name, '\`') ORDER BY c.ordinal_position) FROM information_schema.columns c JOIN information_schema.tables t ON t.table_schema = c.table_schema AND t.table_name = c.table_name WHERE c.table_schema = 'jp' AND t.table_type = 'BASE TABLE' AND c.generation_expression = '' AND c.table_name NOT IN ('audit_logs', 'flyway_schema_history') GROUP BY c.table_name")"
+  while IFS=$'\t' read -r table id columns; do
+    [ -n "$columns" ] || fail "테이블 목록을 읽지 못했습니다"
+    app_allowed "SELECT 1 FROM jp.$table LIMIT 0"
+    app_allowed "INSERT INTO jp.$table ($columns) SELECT $columns FROM jp.$table WHERE 1 = 0"
+    app_allowed "UPDATE jp.$table SET $id = $id WHERE 1 = 0"
+    app_allowed "DELETE FROM jp.$table WHERE 1 = 0"
+    count=$((count + 1))
+  done <<< "$tables"
+
+  app_allowed "INSERT INTO jp.audit_logs (actor, event) VALUES ('SYSTEM', 'QA_GRANT_CHECK')"
+  app_allowed "SELECT event FROM jp.audit_logs WHERE event = 'QA_GRANT_CHECK'"
+  app_denied "UPDATE jp.audit_logs SET event = 'CHANGED' WHERE event = 'QA_GRANT_CHECK'"
+  app_denied "DELETE FROM jp.audit_logs WHERE event = 'QA_GRANT_CHECK'"
+  app_denied "TRUNCATE TABLE jp.audit_logs"
+  app_denied "DROP TABLE jp.audit_logs"
+  app_denied "SELECT 1 FROM jp.flyway_schema_history LIMIT 0"
+  say "  jp_app: 테이블 ${count}개 읽기·쓰기·지우기 됨, audit_logs는 추가·조회만 됨 (수정·삭제·비우기 거부)"
+}
+
+start_grant_server() { # $1 = 계정
+  rm -f -- "$DIR/server.pid"
+  ( clean_env __grant_server "$DIR/server/app.jar" "$1" ) < <(printf '%s\n' "$PW") >> "$DIR/server/server.log" 2>&1 &
+  printf '%s\n' "$!" > "$DIR/server.pid"
+  wait_for "$1 서버" server_ready
+  [ "$(mysql_query "SELECT COUNT(*) FROM information_schema.processlist WHERE user = '$1'")" -gt 0 ] || fail "서버가 $1 계정으로 연결하지 않았습니다"
+}
+
+# 본문은 표준 입력, CSRF 토큰은 파일로 — 명령 인자에 비밀번호·토큰이 보이지 않게. -q: 사용자 .curlrc를 읽지 않는다
+http() { # $1 = 메서드, $2 = 경로, $3 = 기대하는 상태 코드, $4 = 본문
+  local code
+  printf 'X-XSRF-TOKEN: %s\n' "$(awk '$6 == "__Host-XSRF-TOKEN" { print $7 }' "$DIR/cookies" 2>/dev/null)" > "$DIR/csrf-header"
+  code="$(printf '%s' "${4:-}" | curl -q -sS --noproxy '*' --max-time 20 -o /dev/null -w '%{http_code}' -b "$DIR/cookies" -c "$DIR/cookies" \
+    -H "@$DIR/csrf-header" -H 'Content-Type: application/json' -X "$1" --data-binary @- "http://127.0.0.1:$SERVER_PORT/api/v1$2")" \
+    || fail "$1 $2 요청을 보내지 못했습니다"
+  [ "$code" = "$3" ] || fail "$1 $2 응답이 $code 입니다 ($3 이어야 함)"
+}
+write() { http GET /auth/csrf 204; http "$@"; } # 로그인하면 CSRF 토큰이 바뀌므로 매번 새로 받는다
+
+# 앱으로 가입 → 인증 → 로그인 → 메모 → 재인증 → 탈퇴 (가짜 회원)
+check_app_flow() {
+  local email=qa-grant@example.com password token
+  password="$(openssl rand -hex 16)"
+  : > "$DIR/cookies"
+  write POST /auth/signup 202 "{\"email\":\"$email\",\"password\":\"$password\",\"name\":\"QA\",\"ageOver14\":true}"
+  token="$(sed -n 's/.*\/signup\/verify?token=\([A-Za-z0-9_-]*\).*/\1/p' "$DIR/server/logs/fake-mail.log" | tail -1)"
+  [ -n "$token" ] || fail "가짜 메일에서 가입 인증 링크를 찾지 못했습니다"
+  write POST /auth/signup/verify 201 "{\"token\":\"$token\"}"
+  write POST /auth/login 200 "{\"email\":\"$email\",\"password\":\"$password\"}"
+  write POST /memos 201 '{"title":"QA","content":"QA"}'
+  write POST /me/reauth 204 "{\"password\":\"$password\"}"
+  write DELETE /me 204
+  [ "$(mysql_query "SELECT COUNT(*) FROM jp.users WHERE email = '$email'")" = 0 ] || fail "탈퇴한 회원이 남아 있습니다"
+  [ "$(mysql_query "SELECT COUNT(DISTINCT event) FROM jp.audit_logs WHERE event IN ('SIGNUP_COMPLETED', 'LOGIN', 'ACCOUNT_DELETED')")" = 3 ] \
+    || fail "가입·로그인·탈퇴 감사 기록이 빠졌습니다"
+  say "  앱을 jp_app으로: 가입·로그인·메모·탈퇴 됨, 감사 기록 남음"
+}
+
+# db/grants/README.md의 배포 순서를 그대로 밟는다
+check_grants() {
+  local files
+  say "DB 권한 확인 중"
+  SERVER_PORT="$GRANT_SERVER_PORT"
+  mkdir "$DIR/server"
+  ( clean_env __jar ) > "$DIR/server/server.log" 2>&1 || fail "빌드 실패"
+  take_jar
+  mysql_query "CREATE DATABASE jp CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci" || fail "jp 스키마를 만들지 못했습니다"
+  apply_grants 10-accounts.sql
+  apply_grants 20-jp-migrate.sql
+  start_grant_server jp_migrate
+  stop_server
+  files="$(find "$DIR/src/src/main/resources/db/migration" -name 'V*.sql' | wc -l | tr -d ' ')"
+  # 성공한 것이 파일 수와 같고, 실패하거나 다른 계정이 한 것이 없어야 한다
+  [ "$(mysql_query "SELECT CONCAT(COALESCE(SUM(success = 1 AND installed_by = 'jp_migrate'), 0), ' ', COALESCE(SUM(success = 0 OR installed_by <> 'jp_migrate'), 0)) FROM jp.flyway_schema_history WHERE version IS NOT NULL")" = "$files 0" ] \
+    || fail "jp_migrate로 마이그레이션이 끝까지 되지 않았습니다"
+  say "  jp_migrate: 마이그레이션 ${files}개 됨"
+  apply_grants 30-jp-app.sql
+  check_app_privileges
+  start_grant_server jp_app
+  check_app_flow
+  stop_server
+  say "DB 권한 확인 통과"
+}
+
 # ------------------------------------------------------------------ 명령
+
+take_jar() { # 빌드한 jar 하나를 $DIR/server/app.jar로
+  local jars=("$DIR"/src/build/libs/*-SNAPSHOT.jar)
+  [ "${#jars[@]}" -eq 1 ] && [ -f "${jars[0]}" ] || fail "실행할 jar 하나를 찾지 못했습니다"
+  mv "${jars[0]}" "$DIR/server/app.jar"
+}
 
 port_free() {
   if lsof -nP -iTCP:"$1" -sTCP:LISTEN >/dev/null 2>&1; then fail "포트 $1 을 다른 프로그램이 쓰고 있습니다"; fi
@@ -277,9 +419,7 @@ up() {
   mkdir "$DIR/server"
   say "서버 빌드 중"
   ( clean_env __jar ) > "$DIR/server/server.log" 2>&1 || fail "빌드 실패"
-  local jars=("$DIR"/src/build/libs/*-SNAPSHOT.jar)
-  [ "${#jars[@]}" -eq 1 ] && [ -f "${jars[0]}" ] || fail "실행할 jar 하나를 찾지 못했습니다"
-  mv "${jars[0]}" "$DIR/server/app.jar"
+  take_jar
 
   start_containers
   # exec로만 이어지므로 $!가 서버(java)의 PID다. jar 경로를 인자로도 넘겨 어느 단계에서든 우리 서버인지 알아본다
@@ -302,6 +442,8 @@ up() {
 }
 
 run_test() {
+  port_free "$GRANT_SERVER_PORT"
+  port_free "$GRANT_MANAGEMENT_PORT"
   trap cleanup_on_exit EXIT
   trap 'exit 130' INT TERM
   prepare test
@@ -311,8 +453,9 @@ run_test() {
   local code=0
   printf '%s\n' "$PW" | ( clean_env __test ) > "$DIR/test.log" 2>&1 || code=$?
   grep -E 'BUILD (SUCCESSFUL|FAILED)|tests completed' "$DIR/test.log" || true
-  [ "$code" -eq 0 ] || fail "테스트 실패 (test.log 확인)"
-  say "전체 테스트 통과"
+  if [ "$code" -eq 0 ]; then say "전체 테스트 통과"; else say "전체 테스트 실패 (test.log 확인)"; fi
+  check_grants
+  [ "$code" -eq 0 ] || fail "전체 테스트가 실패했습니다"
 }
 
 down() {
@@ -335,6 +478,7 @@ case "${1:-}" in
   test) run_test ;;
   down) down ;;
   __server) run_server "$2" ;;
+  __grant_server) run_grant_server "$2" "$3" ;;
   __test) run_gradle_test ;;
   __jar) run_gradle_jar ;;
   *) sed -n '2,6p' "$0"; exit 2 ;;

@@ -1,8 +1,27 @@
 #!/bin/bash
 # qa-env.sh 모의 검증 (#489). 진짜 Docker·Gradle·서버·DB·Redis를 쓰지 않는다:
 # 임시 HOME과 임시 저장소를 만들고, docker·java·curl·lsof와 gradlew를 가짜로 바꿔 끝까지 돌린다.
+#   mock-test.sh          모두 (서로 상관없는 묶음 5개를 동시에, 묶음마다 임시 폴더가 따로)
+#   mock-test.sh <묶음>   하나만: up test grants address failure
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
+PARTS="up test grants address failure"
+if [ $# -eq 0 ]; then
+  OUT="$(mktemp -d "${TMPDIR:-/tmp}/qa-env-mock-out.XXXXXX")"
+  trap 'rm -rf -- "${OUT:?}"' EXIT
+  for part in $PARTS; do "$HERE/mock-test.sh" "$part" > "$OUT/$part" 2>&1 & done
+  wait
+  passed=0; failed=0
+  for part in $PARTS; do
+    result="$(sed -n 's/^모의 검증: 통과 \([0-9]*\), 실패 \([0-9]*\)$/\1 \2/p' "$OUT/$part")"
+    if [ -z "$result" ]; then echo "[$part] 끝까지 돌지 못했습니다"; result="0 1"; fi # 묶음이 중간에 죽은 것도 실패
+    passed=$((passed + ${result% *})); failed=$((failed + ${result#* }))
+    grep -v '^모의 검증:' "$OUT/$part" | sed "s/^/[$part] /"
+  done
+  echo "모의 검증: 통과 $passed, 실패 $failed"
+  [ "$failed" -eq 0 ]; exit
+fi
+case " $PARTS " in *" $1 "*) PART="$1" ;; *) echo "묶음: $PARTS" >&2; exit 2 ;; esac
 T="$(mktemp -d "${TMPDIR:-/tmp}/qa-env-mock.XXXXXX")"
 trap 'pkill -P $$ 2>/dev/null; rm -rf -- "${T:?}"' EXIT
 mkdir -p "$T/bin" "$T/repo/J-planner-BE/ops/qa-env" "$T/repo/j-planner-product"
@@ -80,9 +99,9 @@ D
 cat > "$T/bin/java" <<'D'
 #!/bin/bash
 [ "$1" = -version ] && { echo 'openjdk version "25.0.5" 2026-10-20' >&2; exit 0; }
-dir="$(dirname "$2")/../../../mock"; case "$SPRING_DATASOURCE_USERNAME" in root) name=server ;; *) name="server.$SPRING_DATASOURCE_USERNAME" ;; esac
+dir="$(dirname "$2")/../../../mock"; [ ! -e "$dir/server-dies" ] || exit 1 # 켜졌다는 흔적(.cwd)을 남기기 전에 죽는다
+case "$SPRING_DATASOURCE_USERNAME" in root) name=server ;; *) name="server.$SPRING_DATASOURCE_USERNAME" ;; esac
 env > "$dir/$name.env"; pwd > "$dir/$name.cwd"
-[ ! -e "$dir/server-dies" ] || exit 1
 mkdir -p logs; echo 'mock 링크: http://localhost:3000/signup/verify?token=mock-mail-token' > logs/fake-mail.log
 trap 'exit 0' TERM
 while :; do sleep 0.2; done
@@ -151,6 +170,7 @@ no_password_in() { # 새 비밀번호가 화면·docker 인자·남은 파일에
 }
 only_own_docker_calls() { not grep -qE 'mysql_db|jp-redis|prune|--filter|--name|(^| )ps( |$)|volume|:3306->|-v [^ ]*:' "$MOCK/docker.log"; }
 
+if [ "$PART" = up ]; then
 # ---- up → down
 fresh
 check "up 성공" qa up
@@ -174,11 +194,13 @@ check "test 뒤 서버도 그대로" kill -0 "$SERVER"
 mkdir "$MOCK/c/other"; echo other > "$MOCK/c/other/label"
 check "down 성공" qa down
 check "우리 것만 지움" test "$(ls "$MOCK/c")" = other
-check "서버 꺼짐" not kill -0 "$SERVER"
+check "서버 꺼짐" not kill -0 "$SERVER" 2>/dev/null
 check "임시 폴더 지움" test ! -e "$T/.jp-qa/up"
 check "공유 자원·이름 검색·볼륨 명령 없음" only_own_docker_calls
 check "다시 down 해도 문제 없음" qa down
+fi
 
+if [ "$PART" = test ]; then
 # ---- test
 fresh
 check "test 성공" qa test
@@ -221,7 +243,9 @@ fresh; qa up; SERVER="$(cat "$T/.jp-qa/up/server.pid")"
 check "up이 켜져 있어도 권한 확인까지 통과" qa test
 check "권한 확인 뒤 up 서버는 그대로" kill -0 "$SERVER"
 qa down
+fi
 
+if [ "$PART" = grants ]; then
 grants_stop() { # $1 = 상황 파일, $2 = 내용, $3 = 설명
   fresh; printf '%s\n' "$2" > "$MOCK/$1"
   check "$3: 실패로 끝남" not qa test
@@ -236,13 +260,17 @@ grants_stop grant-fails 1 "권한 SQL 실패"
 grants_stop installed "12 0" "마이그레이션이 덜 됨"
 grants_stop events 2 "감사 기록이 빠짐"
 grants_stop api-fails 1 "가입 요청 실패"
+fi
 
+if [ "$PART" = grants ]; then
 fresh; touch "$MOCK/test-fails"
 check "테스트 실패면 실패로 끝남" not qa test
 check "실패해도 컨테이너 정리" count_is 0
 check "전체 테스트가 실패해도 권한 확인은 해 봄" grep -q 'DB 권한 확인 통과' "$T/out"
 check "실패 로그 남음" test -n "$(ls "$T"/.jp-qa/results/*-test/test.log 2>/dev/null)"
+fi
 
+if [ "$PART" = address ]; then
 # ---- 시작 전에 멈춤: 주소가 전용이 아님
 for bad in 127.0.0.1:3306 127.0.0.1:6379 0.0.0.0:53306 $'127.0.0.1:53306\n[::1]:53306' ''; do
   fresh; printf '%s\n' "$bad" > "$MOCK/port-3306"
@@ -264,7 +292,9 @@ fresh; mkdir -p "$T/.gradle"; touch "$T/.gradle/gradle.properties"
 check "사용자 Gradle 설정이 있으면 멈춤" not qa test
 fresh; touch "$MOCK/port-busy"
 check "18080이 쓰이고 있으면 멈춤" not qa up
+fi
 
+if [ "$PART" = failure ]; then
 # ---- 중간 실패와 정리 실패
 fresh; touch "$MOCK/redis-run-fails"
 check "Redis를 못 만들면 멈춤" not qa up
@@ -306,6 +336,7 @@ check "중단: 임시 폴더 없음" test ! -e "$T/.jp-qa/test"
 fresh; touch "$MOCK/server-dies"
 check "권한 확인 서버가 죽으면 멈춤" not qa test
 check "권한 확인 서버 실패: 정리" count_is 0
+fi
 
 echo "모의 검증: 통과 $passed, 실패 $failed"
 [ "$failed" -eq 0 ]
