@@ -89,6 +89,7 @@ The project uses Gradle with wrapper scripts (`gradlew` for Unix/Mac, `gradlew.b
 
 ### Local DB
 - Tables are managed by **Flyway**: `src/main/resources/db/migration/V*.sql` (V1 = tables + required seed rows). Applied on startup; never edit an applied file — add `V2__desc.sql`. A DB with tables but no history (old local DB, local-reset) is baselined as V1
+- DB account grants (#499): `db/grants/*.sql` (`jp_app`: no UPDATE/DELETE on `audit_logs`; `jp_migrate` for Flyway). Not applied anywhere yet — never run without owner approval. **A migration that adds a table must also add its line to `30-jp-app.sql`** (`GrantFilesTest`)
 - Reset local `jp` DB (drops everything, recreates tables from V1, loads sample data):
   `cd src/main/resources/sql && mysql -u jplanner -p < local-reset.sql`. `sample-data.sql` = local-only test data (dates around 2026-09-25)
 - MySQL commits DDL at once; Flyway puts the DML after it and the history row in one transaction. A migration that mixes DDL and data moves must be safe to run again from the top (skip DDL already done, move only values not moved yet) — see V13 and `V13RecoveryTest`. V13 data scripts (run with all servers stopped; production only after owner approval): `sql/v13-rollback-data.sql` **before** going back to code without V13, `sql/v13-forward-data.sql` when going forward again
