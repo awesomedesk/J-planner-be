@@ -47,7 +47,7 @@ class GrantFilesTest {
     @Test
     @DisplayName("소스 코드가 audit_logs에 하는 일은 INSERT·SELECT뿐이다 (지울 테이블 목록에도 없다)")
     void sourceOnlyAppends() throws IOException {
-        Pattern allowed = Pattern.compile("(INSERT INTO|(?<!DELETE )FROM) audit_logs\\b");
+        Pattern allowed = Pattern.compile("(INSERT INTO|(?<!DELETE )FROM) audit_logs\\b|Tags\\.of\\(\"table\", \"audit_logs\"\\)"); // 지표 이름표는 SQL이 아니다
         int found = 0;
         for (Path file : files(Path.of("src/main/java"), ".java")) {
             String code = Files.readString(file).replaceAll("(?s)/\\*.*?\\*/", "").replaceAll("(?m)//.*$", "");

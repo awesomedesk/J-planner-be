@@ -25,5 +25,5 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON jp.auth_tokens TO 'jp_app'@'%';
 GRANT SELECT, INSERT, UPDATE, DELETE ON jp.user_identities TO 'jp_app'@'%';
 GRANT SELECT, INSERT, UPDATE, DELETE ON jp.dormant_profiles TO 'jp_app'@'%';
 
--- 확인: 위 줄(그리고 USAGE)만 보여야 한다. ON `jp`.* 나 ON *.* 줄이 보이면 audit_logs 제한이 듣지 않는다
+-- 확인: 위 줄과 USAGE, (40-audit-purge.sql 뒤라면) PROCEDURE 실행 권한 하나만 보여야 한다. ON `jp`.* 나 ON *.* 줄이 보이면 audit_logs 제한이 듣지 않는다
 SHOW GRANTS FOR 'jp_app'@'%';

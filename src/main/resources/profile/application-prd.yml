@@ -60,6 +60,10 @@ app:
   retention:
     deleted-content:
       enabled: ${JP_DELETED_CONTENT_PURGE_ENABLED:false}
+    # 1년 지난 감사 기록 정리 — 대표님 승인 뒤 JP_AUDIT_LOG_PURGE_ENABLED=true (D-144). 먼저 JP_AUDIT_LOG_PURGE_DRY_RUN=true로 개수만 볼 수 있다
+    audit-logs:
+      enabled: ${JP_AUDIT_LOG_PURGE_ENABLED:false}
+      dry-run: ${JP_AUDIT_LOG_PURGE_DRY_RUN:false}
   web:
     base-url: ${JP_WEB_BASE_URL}
   # 구글 로그인 (US-36). 기본값을 두지 않아 빠뜨리면 켜지지 않는다

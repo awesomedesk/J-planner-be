@@ -40,6 +40,7 @@ class AuditLogPurgerTest {
 
     private final JdbcTemplate jdbc = mock(JdbcTemplate.class);
     private final SimpleMeterRegistry registry = new SimpleMeterRegistry();
+    private AuditLogPurger purger; // 지표는 약한 참조라 작업이 살아 있어야 읽힌다 (서버에서는 빈)
 
     @Test
     @DisplayName("꺼져 있으면(기본) DB에 아무것도 묻지 않는다")
@@ -115,7 +116,7 @@ class AuditLogPurgerTest {
     }
 
     private AuditLogPurger purger(boolean enabled, boolean dryRun) {
-        return new AuditLogPurger(jdbc, CLOCK, registry, enabled, dryRun);
+        return purger = new AuditLogPurger(jdbc, CLOCK, registry, enabled, dryRun);
     }
 
     private void left(long rows, LocalDateTime oldest) {

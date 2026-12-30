@@ -41,6 +41,10 @@ app:
   retention:
     deleted-content:
       dry-run: true
+    # 1년 지난 감사 기록은 개수만 센다 (D-144)
+    audit-logs:
+      enabled: true
+      dry-run: true
   network:
     trusted-proxies: ${JP_TRUSTED_PROXIES}
   ratelimit:
