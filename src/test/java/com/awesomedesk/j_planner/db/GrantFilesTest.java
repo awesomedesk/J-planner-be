@@ -63,6 +63,35 @@ class GrantFilesTest {
     }
 
     @Test
+    @DisplayName("1년 정리 프로시저: 받는 값이 없고, 시각은 접속한 쪽이 바꿀 수 없는 SYSDATE()를 한국 시간으로 고정해서만 쓴다 (D-144, #508)")
+    void purgeProcedure() throws IOException {
+        String sql = sql(GRANTS.resolve("40-audit-purge.sql"));
+        assertThat(sql).contains("CREATE DEFINER = 'jp_audit_purger'@'localhost' PROCEDURE jp.purge_old_audit_logs()", "SQL SECURITY DEFINER",
+            "SET SESSION time_zone = '+09:00'", "SYSDATE()", "INTERVAL 1 YEAR", "DELETE FROM jp.audit_logs WHERE created_at < v_cutoff", "LIMIT 1000");
+        // SET timestamp로 속일 수 있는 함수는 쓰지 않는다
+        assertThat(sql).doesNotContainPattern("(?i)\\b(NOW|CURDATE|CURTIME|CURRENT_TIMESTAMP|CURRENT_DATE|LOCALTIME|LOCALTIMESTAMP|UTC_TIMESTAMP|UTC_DATE|UNIX_TIMESTAMP)\\b");
+        assertThat(sql.split("DELETE FROM", -1)).as("지우는 문장은 하나").hasSize(2);
+    }
+
+    @Test
+    @DisplayName("프로시저 주인은 잠긴 계정이고 audit_logs만 만진다. 앱 계정은 그 프로시저의 실행 권한 하나만 더 가진다")
+    void purgeAccounts() throws IOException {
+        String all = "";
+        for (Path file : files(GRANTS, ".sql")) {
+            all += sql(file);
+        }
+        assertThat(all).containsPattern("CREATE USER IF NOT EXISTS 'jp_audit_purger'@'localhost' IDENTIFIED BY RANDOM PASSWORD ACCOUNT LOCK;");
+        assertThat(grantsTo(all, "jp_audit_purger")).containsExactlyInAnyOrder(
+            "SELECT, DELETE ON jp.audit_logs", "EXECUTE ON PROCEDURE jp.purge_old_audit_logs");
+        assertThat(grantsTo(all, "jp_app").stream().filter(g -> !g.matches("[A-Z, ]+ ON jp\\.[a-z_]+")))
+            .containsExactly("EXECUTE ON PROCEDURE jp.purge_old_audit_logs");
+    }
+
+    private static List<String> grantsTo(String sql, String account) {
+        return Pattern.compile("GRANT ([^;]+?)\\s+TO '" + account + "'@").matcher(sql).results().map(m -> m.group(1)).toList();
+    }
+
+    @Test
     @DisplayName("권한 파일에 진짜 비밀번호가 없고, 앱 계정에 권한을 넘기는 권한(GRANT OPTION)·전체 권한이 없다")
     void noSecrets() throws IOException {
         for (Path file : files(GRANTS, ".sql")) {
