@@ -253,6 +253,9 @@ run_grant_server() { # $1 = jar, $2 = jp_migrate | jp_app
   SPRING_DATASOURCE_URL="${SPRING_DATASOURCE_URL/createDatabaseIfNotExist=true&/}" # jp_app에는 스키마를 만들 권한이 없다
   [ "$2" = jp_migrate ] || export SPRING_FLYWAY_ENABLED=false
   export APP_AUTH_HIBP_ENABLED=false # 외부 서비스에 묻지 않는다
+  if [ "$2" = jp_app ]; then # 앱의 정리 작업이 실제로 프로시저를 부르는지 — 05:10을 기다리지 않고 2초마다
+    export APP_RETENTION_AUDIT_LOGS_ENABLED=true APP_RETENTION_AUDIT_LOGS_CRON='*/2 * * * * *'
+  fi
   export SPRING_PROFILES_ACTIVE=local JP_ADMIN_EMAIL=qa-admin@example.com JP_WEB_BASE_URL=http://localhost:3000
   export SERVER_ADDRESS=127.0.0.1 SERVER_PORT="$GRANT_SERVER_PORT"
   export MANAGEMENT_SERVER_ADDRESS=127.0.0.1 JP_MANAGEMENT_PORT="$GRANT_MANAGEMENT_PORT"
@@ -290,12 +293,12 @@ query_as() { # $1 = 계정, $2 = SQL
   docker exec "$(cid mysql)" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -h127.0.0.1 -u"$1" -N -B -e "$2"' sh "$1" "$2"
 }
 
-# '권한 없음'(1142)으로 막혀야 한다. 다른 오류로 실패한 것은 막힌 것으로 치지 않는다
-app_denied() {
+# 정해진 오류 번호(기본 1142 = 권한 없음)로 막혀야 한다. 다른 오류로 실패한 것은 막힌 것으로 치지 않는다
+app_denied() { # $1 = SQL, $2 = 오류 번호
   local out
   if out="$(query_as jp_app "$1" 2>&1)"; then fail "jp_app에게 막혀야 하는데 됐습니다: $1"; fi
   case "$out" in
-    *"ERROR 1142 "*) ;;
+    *"ERROR ${2:-1142} "*) ;;
     *) fail "권한이 아닌 다른 이유로 실패했습니다: $1" ;;
   esac
 }
@@ -326,6 +329,51 @@ check_app_privileges() {
   app_denied "DROP TABLE jp.audit_logs"
   app_denied "SELECT 1 FROM jp.flyway_schema_history LIMIT 0"
   say "  jp_app: 테이블 ${count}개 읽기·쓰기·지우기 됨, audit_logs는 추가·조회만 됨 (수정·삭제·비우기 거부)"
+}
+
+# ---- 1년 지난 감사 기록 정리 (D-144, #508)
+
+# 방금 것, 1년에서 1시간 모자란 것(남아야 함), 1년을 1시간 넘긴 것(지워져야 함) 한 행씩
+seed_audit_rows() {
+  mysql_query "SET SESSION time_zone = '+09:00'; DELETE FROM jp.audit_logs WHERE event LIKE 'QA_PURGE%'; INSERT INTO jp.audit_logs (actor, event, created_at) VALUES ('SYSTEM', 'QA_PURGE_NEW', SYSDATE()), ('SYSTEM', 'QA_PURGE_KEEP', SYSDATE() - INTERVAL 1 YEAR + INTERVAL 1 HOUR), ('SYSTEM', 'QA_PURGE_OLD', SYSDATE() - INTERVAL 1 YEAR - INTERVAL 1 HOUR)" \
+    || fail "시험용 감사 기록을 넣지 못했습니다"
+}
+only_old_purged() {
+  [ "$(mysql_query "SELECT GROUP_CONCAT(event ORDER BY event) FROM jp.audit_logs WHERE event LIKE 'QA_PURGE%'")" = "QA_PURGE_KEEP,QA_PURGE_NEW" ]
+}
+
+check_audit_purge() {
+  local call="CALL jp.purge_old_audit_logs()" future="SET timestamp = UNIX_TIMESTAMP() + 315360000" trick deleted
+  [ "$(mysql_query "SELECT CONCAT(u.account_locked, ' ', r.security_type) FROM mysql.user u JOIN information_schema.routines r ON r.definer = CONCAT(u.user, '@', u.host) WHERE r.routine_schema = 'jp' AND r.routine_name = 'purge_old_audit_logs'")" = "Y DEFINER" ] \
+    || fail "정리 프로시저의 주인이 잠긴 계정이 아닙니다"
+  # 속이기가 진짜로 먹는 조건인지 먼저 본다 — 아니면 아래 시험이 아무것도 증명하지 못한다
+  [ "$(query_as jp_app "$future; SELECT YEAR(NOW()) > YEAR(SYSDATE()) + 5")" = 1 ] || fail "SET timestamp로 NOW()가 바뀌지 않아 시각 속이기를 시험할 수 없습니다"
+
+  # 10년 뒤인 척, 1970년인 척, 시간대를 양쪽 끝으로, 둘 다
+  for trick in "" "$future; " "SET timestamp = 1; " "SET time_zone = '+14:00'; " "SET time_zone = '-13:59'; " "$future, time_zone = '+14:00'; "; do
+    seed_audit_rows
+    deleted="$(query_as jp_app "$trick$call" 2>&1)" || fail "정리 프로시저 실행 실패 [${trick}]: $(printf '%s' "$deleted" | cut -c1-200)"
+    [ "$deleted" = 1 ] || fail "정리 프로시저가 1행이 아니라 '$deleted'행을 지웠습니다 [${trick}]"
+    only_old_purged || fail "정리 뒤 남은 기록이 다릅니다 (1년이 안 된 기록이 지워졌거나 지난 기록이 남음) [${trick}]"
+  done
+  [ "$(query_as jp_app "SET time_zone = '+14:00'; $call; SELECT @@SESSION.time_zone" | tail -1)" = "+14:00" ] || fail "정리 프로시저가 연결의 시간대를 되돌리지 않았습니다"
+
+  app_denied "CALL jp.purge_old_audit_logs(1)" 1318
+  app_denied "ALTER PROCEDURE jp.purge_old_audit_logs SQL SECURITY INVOKER" 1370
+  app_denied "DROP PROCEDURE jp.purge_old_audit_logs" 1370
+  app_denied "CREATE PROCEDURE jp.qa_other() SELECT 1" 1044
+  app_denied "DELETE FROM jp.audit_logs WHERE created_at < '2000-01-01'"
+
+  mysql_query "SET SESSION cte_max_recursion_depth = 2000; INSERT INTO jp.audit_logs (actor, event, created_at) WITH RECURSIVE n (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 1001) SELECT 'SYSTEM', 'QA_PURGE_OLD', '2020-01-01' FROM n" \
+    || fail "시험용 감사 기록 1001행을 넣지 못했습니다"
+  [ "$(query_as jp_app "$call")" = 1000 ] && [ "$(query_as jp_app "$call")" = 1 ] || fail "정리 프로시저가 1000행씩 지우지 않습니다"
+
+  # 사고 때 멈추기 → 다시 켜기 (db/grants/README.md)
+  mysql_query "REVOKE EXECUTE ON PROCEDURE jp.purge_old_audit_logs FROM 'jp_app'@'%'" || fail "실행 권한을 거두지 못했습니다"
+  app_denied "$call" 1370
+  mysql_query "GRANT EXECUTE ON PROCEDURE jp.purge_old_audit_logs TO 'jp_app'@'%'" || fail "실행 권한을 돌려주지 못했습니다"
+  app_allowed "$call"
+  say "  정리 프로시저: 시각·시간대를 속여도 1년 지난 것만 지우고 최근 기록은 남음, 권한을 거두면 멈춤"
 }
 
 start_grant_server() { # $1 = 계정
@@ -386,8 +434,13 @@ check_grants() {
   say "  jp_migrate: 마이그레이션 ${files}개 됨"
   apply_grants 30-jp-app.sql
   check_app_privileges
+  apply_grants 40-audit-purge.sql
+  check_audit_purge
   start_grant_server jp_app
   check_app_flow
+  seed_audit_rows
+  wait_for "앱의 감사 기록 정리" only_old_purged
+  say "  앱의 정리 작업: 1년 지난 기록만 지움"
   stop_server
   say "DB 권한 확인 통과"
 }
