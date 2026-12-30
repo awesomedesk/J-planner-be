@@ -1,5 +1,6 @@
 package com.awesomedesk.j_planner.api.v1.auth;
 
+import com.awesomedesk.j_planner.common.log.ErrorSummary;
 import com.awesomedesk.j_planner.common.metrics.SecurityMetrics;
 import com.awesomedesk.j_planner.common.net.ClientIp;
 import com.awesomedesk.j_planner.api.v1.user.MemberEmails;
@@ -156,7 +157,7 @@ public class SignupService {
             mailer.sendSignupVerification(email, name, webBaseUrl + VERIFY_PATH + token);
         } catch (RuntimeException e) {
             // 메일이 안 가도 202 — 사용자는 '다시 보내기'를 누를 수 있다.
-            log.error("가입 인증 메일 실패: {}", EmailMasker.mask(email), e);
+            log.error("가입 인증 메일 실패: {}", EmailMasker.mask(email), ErrorSummary.safe(e));
         }
     }
 

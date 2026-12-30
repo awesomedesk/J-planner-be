@@ -1,5 +1,6 @@
 package com.awesomedesk.j_planner.common.error;
 
+import com.awesomedesk.j_planner.common.log.LogSafe;
 import java.util.List;
 import lombok.Getter;
 
@@ -14,7 +15,7 @@ import lombok.Getter;
  * {@code getMessage()}는 응답의 {@code detail}로 그대로 나가므로 사용자에게 보여줘도 되는 한국어로 쓴다.
  */
 @Getter
-public class ApiException extends RuntimeException {
+public class ApiException extends RuntimeException implements LogSafe {
 
     private final ErrorCode errorCode;
     private final List<FieldErrorDetail> errors;
@@ -31,6 +32,12 @@ public class ApiException extends RuntimeException {
         super(detail);
         this.errorCode = errorCode;
         this.errors = List.copyOf(errors);
+    }
+
+    /** 로그에는 코드만 — 메시지(응답 문구)에는 카테고리 이름 등이 들어가기도 한다 */
+    @Override
+    public String logDetail() {
+        return errorCode.name();
     }
 
     public static ApiException notFound(String detail) {

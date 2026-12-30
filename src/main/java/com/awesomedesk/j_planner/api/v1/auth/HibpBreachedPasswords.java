@@ -1,5 +1,6 @@
 package com.awesomedesk.j_planner.api.v1.auth;
 
+import com.awesomedesk.j_planner.common.log.ErrorSummary;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -46,7 +47,7 @@ public class HibpBreachedPasswords implements BreachedPasswords {
         try {
             body = rangeFetcher.apply(prefix);
         } catch (RuntimeException e) {
-            log.warn("유출 비밀번호 확인(HIBP) 실패 — 막지 않고 진행: {}", e.toString());
+            log.warn("유출 비밀번호 확인(HIBP) 실패 — 막지 않고 진행: {}", ErrorSummary.of(e)); // 메시지의 요청 주소에 해시 앞 5글자가 있다
             onUnreachable.run();
             return false;
         }

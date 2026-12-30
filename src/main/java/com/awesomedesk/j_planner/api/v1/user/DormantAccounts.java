@@ -5,6 +5,7 @@ import com.awesomedesk.j_planner.common.audit.AuditEvent;
 import com.awesomedesk.j_planner.common.audit.AuditLogger;
 import com.awesomedesk.j_planner.common.auth.DeviceSessions;
 import com.awesomedesk.j_planner.common.log.EmailMasker;
+import com.awesomedesk.j_planner.common.log.ErrorSummary;
 import com.awesomedesk.j_planner.common.mail.AuthMailer;
 import jakarta.servlet.http.HttpServletRequest;
 import java.time.Clock;
@@ -103,7 +104,7 @@ public class DormantAccounts {
             try {
                 mailer.sendDormantNotice(email, (String) member.get("name"), dormantAt.toLocalDate(), webBaseUrl + LOGIN_PATH);
             } catch (RuntimeException e) {
-                log.error("휴면 안내 메일 실패 — 다음 작업 때 다시 보냄: {}", EmailMasker.mask(email), e);
+                log.error("휴면 안내 메일 실패 — 다음 작업 때 다시 보냄: {}", EmailMasker.mask(email), ErrorSummary.safe(e));
                 continue;
             }
             // 보내는 사이 로그인했으면(기준 시각이 바뀜) 남기지 않는다 — 1년을 새로 센다 (PO #7 2차 1번)
@@ -203,7 +204,7 @@ public class DormantAccounts {
             try {
                 mailer.sendDormantRestored(record.restoredProfile().email(), record.restoredProfile().name());
             } catch (RuntimeException e) {
-                log.error("휴면 복원 알림 메일 실패: {}", EmailMasker.mask(record.restoredProfile().email()), e);
+                log.error("휴면 복원 알림 메일 실패: {}", EmailMasker.mask(record.restoredProfile().email()), ErrorSummary.safe(e));
             }
         }
         return record;

@@ -5,6 +5,7 @@ import com.awesomedesk.j_planner.common.audit.AuditLogger;
 import com.awesomedesk.j_planner.common.auth.DeviceSessions;
 import com.awesomedesk.j_planner.common.auth.Reauthentication;
 import com.awesomedesk.j_planner.common.log.EmailMasker;
+import com.awesomedesk.j_planner.common.log.ErrorSummary;
 import com.awesomedesk.j_planner.common.mail.AuthMailer;
 import jakarta.servlet.http.HttpServletRequest;
 import java.time.Clock;
@@ -53,7 +54,7 @@ public class PasswordChangeService {
             try {
                 mailer.sendPasswordChanged(email, (String) member.get("name"));
             } catch (RuntimeException e) {
-                log.error("비밀번호 바뀜 알림 메일 실패: {}", EmailMasker.mask(email), e);
+                log.error("비밀번호 바뀜 알림 메일 실패: {}", EmailMasker.mask(email), ErrorSummary.safe(e));
             }
         }
     }

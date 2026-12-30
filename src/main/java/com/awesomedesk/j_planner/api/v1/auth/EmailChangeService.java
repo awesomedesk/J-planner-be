@@ -1,5 +1,6 @@
 package com.awesomedesk.j_planner.api.v1.auth;
 
+import com.awesomedesk.j_planner.common.log.ErrorSummary;
 import com.awesomedesk.j_planner.common.net.ClientIp;
 import com.awesomedesk.j_planner.api.v1.user.MemberEmails;
 import com.awesomedesk.j_planner.common.audit.AuditEvent;
@@ -161,7 +162,7 @@ public class EmailChangeService {
         try {
             send.run();
         } catch (RuntimeException e) {
-            log.error("이메일 변경 메일 실패: {}", EmailMasker.mask(email), e);
+            log.error("이메일 변경 메일 실패: {}", EmailMasker.mask(email), ErrorSummary.safe(e));
         }
     }
 

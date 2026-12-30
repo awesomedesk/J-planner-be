@@ -1,5 +1,6 @@
 package com.awesomedesk.j_planner.api.v1.user;
 
+import com.awesomedesk.j_planner.common.log.ErrorSummary;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Tags;
@@ -119,7 +120,7 @@ public class DeletedContentPurger {
             } catch (RuntimeException e) {
                 failed = true;
                 failures.increment();
-                log.error("지운 작성 데이터 정리 실패 — 다음 회차에 다시: {} (이번에 {}건 지움)", table, n, e);
+                log.error("지운 작성 데이터 정리 실패 — 다음 회차에 다시: {} (이번에 {}건 지움)", table, n, ErrorSummary.safe(e));
             }
             counts.put(table, n);
             if (n > 0) {
@@ -151,7 +152,7 @@ public class DeletedContentPurger {
             } catch (RuntimeException e) {
                 failed = true;
                 failures.increment();
-                log.error("지운 작성 데이터 검출 실패 — 다음 회차에 다시: {}", table, e);
+                log.error("지운 작성 데이터 검출 실패 — 다음 회차에 다시: {}", table, ErrorSummary.safe(e));
             }
         }
         lastCandidates = Collections.unmodifiableMap(counts);

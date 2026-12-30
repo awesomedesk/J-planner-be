@@ -23,6 +23,7 @@ import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.context.request.ServletWebRequest;
 import org.springframework.web.context.request.WebRequest;
+import org.springframework.web.servlet.HandlerMapping;
 import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler;
 
 /**
@@ -39,7 +40,7 @@ import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExcep
  *   <li>Spring MVC 오류(필수 파라미터 없음, JSON 형식 오류, 405, 415, 404 등) → 부모 클래스가 만든 ProblemDetail에
  *       {@code code}·{@code errors}를 붙인다</li>
  *   <li>DB 제약 위반(동시 저장 등) → 409 {@code CONFLICT}</li>
- *   <li>그 외 모든 예외 → 500 {@code INTERNAL_ERROR} (내부 정보는 응답에 넣지 않고 로그로만 남긴다)</li>
+ *   <li>그 외 모든 예외 → 500 {@code INTERNAL_ERROR} (내부 정보는 응답에 넣지 않는다. 로그에는 종류·코드·발생 위치만, 메시지는 없음 — US-44)</li>
  * </ul>
  * 규칙: j-planner-product/08-api-design.md 2-6절
  */
@@ -55,7 +56,7 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
     public ResponseEntity<ProblemDetail> handleApiException(ApiException ex, HttpServletRequest request) {
         ErrorCode code = ex.getErrorCode();
         if (code.getStatus().is5xxServerError()) {
-            log.error("API error: {}", code, ex);
+            log.error("API error: {} {}", request.getMethod(), route(request), ErrorSummary.safe(ex));
         } else {
             log.debug("API error: {} - {}", code, ex.getMessage());
         }
@@ -83,7 +84,7 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
     @ExceptionHandler(org.springframework.dao.DataIntegrityViolationException.class)
     public ResponseEntity<ProblemDetail> handleDataIntegrityViolation(
         org.springframework.dao.DataIntegrityViolationException ex, HttpServletRequest request) {
-        log.warn("Data integrity violation: {} {} - {}", request.getMethod(), request.getRequestURI(), ErrorSummary.of(ex));
+        log.warn("Data integrity violation: {} {} - {}", request.getMethod(), route(request), ErrorSummary.of(ex));
         ErrorCode code = ErrorCode.CONFLICT;
         ProblemDetail problem = problem(code.getStatus(), code, code.getDefaultDetail(), List.of(), request.getRequestURI());
         return ResponseEntity.status(code.getStatus()).body(problem);
@@ -91,7 +92,7 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 
     @ExceptionHandler(Exception.class)
     public ResponseEntity<ProblemDetail> handleUnexpected(Exception ex, HttpServletRequest request) {
-        log.error("Unhandled exception: {} {}", request.getMethod(), request.getRequestURI(), ex);
+        log.error("Unhandled exception: {} {}", request.getMethod(), route(request), ErrorSummary.safe(ex));
         ErrorCode code = ErrorCode.INTERNAL_ERROR;
         ProblemDetail problem = problem(code.getStatus(), code, code.getDefaultDetail(), List.of(), request.getRequestURI());
         return ResponseEntity.status(code.getStatus()).body(problem);
@@ -141,7 +142,7 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
             if (props == null || !props.containsKey(CODE)) {
                 ErrorCode code = codeFor(ex, statusCode);
                 if (statusCode.is5xxServerError()) {
-                    log.error("MVC error: {}", ex.getClass().getSimpleName(), ex);
+                    log.error("MVC error: {}", request instanceof ServletWebRequest r ? r.getHttpMethod() + " " + route(r.getRequest()) : "-", ErrorSummary.safe(ex));
                 } else {
                     // 본문을 읽다 난 오류(JSON 형식 등)의 메시지에는 본문 조각이 섞인다 — 일기·메모 내용이 로그에 남지 않게 뺀다 (US-44)
                     log.debug("MVC error: {} - {}", ex.getClass().getSimpleName(),
@@ -162,6 +163,12 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
     }
 
     // ------------------------------------------------------------------ helpers
+
+    /** 로그에 적을 경로 — 실제 주소 대신 형식({@code /api/v1/diaries/{date}}). 경로의 값이 남지 않게 */
+    private static String route(HttpServletRequest request) {
+        Object pattern = request.getAttribute(HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE);
+        return pattern == null ? "(경로 형식 없음)" : pattern.toString();
+    }
 
     private static ErrorCode codeFor(Exception ex, HttpStatusCode status) {
         if (ex instanceof MissingServletRequestParameterException || ex instanceof TypeMismatchException) {

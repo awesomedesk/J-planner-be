@@ -11,6 +11,7 @@ import com.awesomedesk.j_planner.common.auth.Reauthentication;
 import com.awesomedesk.j_planner.common.error.ApiException;
 import com.awesomedesk.j_planner.common.error.ErrorCode;
 import com.awesomedesk.j_planner.common.log.EmailMasker;
+import com.awesomedesk.j_planner.common.log.ErrorSummary;
 import com.awesomedesk.j_planner.common.mail.AuthMailer;
 import jakarta.servlet.http.HttpServletRequest;
 import java.time.Clock;
@@ -256,7 +257,7 @@ public class GoogleAccounts {
             send.run();
         } catch (RuntimeException e) {
             // 알림 메일이 안 가도 연결·해제는 그대로.
-            log.error("구글 연결 알림 메일 실패: {}", EmailMasker.mask(email), e);
+            log.error("구글 연결 알림 메일 실패: {}", EmailMasker.mask(email), ErrorSummary.safe(e));
         }
     }
 

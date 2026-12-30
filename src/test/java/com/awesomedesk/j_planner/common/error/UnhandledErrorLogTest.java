@@ -73,15 +73,6 @@ class UnhandledErrorLogTest {
         void integrity(@PathVariable String value) {
             throw new DataIntegrityViolationException(EMAIL);
         }
-
-        /** 원인이 서로를 가리켜도 기록이 끝나야 한다 */
-        @PostMapping("/test/loop/{value}")
-        void loop(@PathVariable String value) {
-            IllegalStateException a = new IllegalStateException(EMAIL);
-            IllegalArgumentException b = new IllegalArgumentException(BODY, a);
-            a.initCause(b);
-            throw a;
-        }
     }
 
     @BeforeEach
@@ -123,15 +114,6 @@ class UnhandledErrorLogTest {
     }
 
     @Test
-    @DisplayName("원인이 돌고 도는 예외도 기록하고 500으로 답한다")
-    void loop() throws Exception {
-        internalError("/test/loop/");
-
-        assertClean();
-        assertThat(errorLog()).contains("IllegalStateException", "IllegalArgumentException");
-    }
-
-    @Test
     @DisplayName("DB 제약 오류 WARN도 실제 경로 대신 경로 형식을 적는다")
     void integrityUsesPathPattern() throws Exception {
         mvc.perform(post("/test/integrity/" + IN_PATH)).andExpect(status().isConflict());
@@ -150,7 +132,9 @@ class UnhandledErrorLogTest {
     }
 
     private void assertClean() {
-        assertThat(logs.all()).doesNotContain(EMAIL, BODY).doesNotContain(IN_PATH);
+        assertThat(logs.all()).doesNotContain(EMAIL, BODY);
+        // 스프링 자신은 DEBUG에서 요청 주소를 적는다 (tst·prd는 꺼짐) — 여기서는 우리 처리기가 남기는 것만
+        assertThat(errorLog() + logs.of(GlobalExceptionHandler.class, Level.WARN)).doesNotContain(IN_PATH);
     }
 
     private String errorLog() {

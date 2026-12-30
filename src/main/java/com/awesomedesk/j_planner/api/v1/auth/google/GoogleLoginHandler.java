@@ -2,6 +2,7 @@ package com.awesomedesk.j_planner.api.v1.auth.google;
 
 import com.awesomedesk.j_planner.api.v1.user.DormantAccounts;
 import com.awesomedesk.j_planner.common.auth.DeviceSessions;
+import com.awesomedesk.j_planner.common.log.ErrorSummary;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.servlet.http.HttpSession;
@@ -59,7 +60,7 @@ class GoogleLoginHandler implements AuthenticationSuccessHandler, Authentication
                 response.sendRedirect(login(started, google, request, response));
             }
         } catch (RuntimeException e) {
-            log.error("구글 콜백 처리 실패", e);
+            log.error("구글 콜백 처리 실패", ErrorSummary.safe(e));
             response.sendRedirect(failure(started, GoogleFlow.GOOGLE_FAILED));
         }
     }

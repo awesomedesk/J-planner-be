@@ -1,5 +1,6 @@
 package com.awesomedesk.j_planner.api.v1.auth;
 
+import com.awesomedesk.j_planner.common.log.ErrorSummary;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Tags;
@@ -75,7 +76,7 @@ public class AuthTokenCleaner {
             lastSuccess.set(clock.instant().getEpochSecond());
         } catch (RuntimeException e) {
             failures.increment();
-            log.error("만료 메일 링크 정리 실패 — 다음 회차에 다시: 이번에 {}행 지움", total, e);
+            log.error("만료 메일 링크 정리 실패 — 다음 회차에 다시: 이번에 {}행 지움", total, ErrorSummary.safe(e));
         } finally {
             deleted.increment(total);
         }
