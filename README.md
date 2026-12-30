@@ -116,6 +116,26 @@ mysql -u jplanner -p jp -e "DELETE FROM password_credentials WHERE user_id = (SE
 # 그다음 서버 재시작 → .env의 새 비밀번호가 들어간다
 ```
 
+### 모든 회원 로그아웃 (`logout-all`, 유출 대응)
+
+서비스 Redis의 로그인 세션(`jp:session:*`)만 모두 지우는 명령입니다. 로그인 실패 횟수·요청 제한(`jp:rl:*`)과 어드민 세션은 남습니다.
+서버와 **같은 환경 변수·프로필**로 실행하세요. DB에는 접속하지 않습니다.
+
+1. **BE를 모두 끕니다.** 켜 둔 채로 지우면 처리 중이던 요청이 세션을 다시 저장할 수 있습니다.
+2. 비밀번호·키도 바꿔야 하면 지금 바꿉니다 (Redis 비밀번호를 바꿨으면 아래 명령도 새 값으로 실행).
+3. 확인 값 없이 실행해 대상을 봅니다. 아무것도 지우지 않습니다 (종료 코드 2).
+   ```bash
+   java -jar app.jar --spring.profiles.active=prd logout-all
+   ```
+4. 나온 `호스트:포트/DB번호`가 맞으면 그대로 적어 실행합니다.
+   ```bash
+   java -jar app.jar --spring.profiles.active=prd logout-all --confirm=<호스트:포트/DB번호>
+   ```
+5. `끝: 모든 회원을 로그아웃했습니다`와 종료 코드 0을 확인합니다. 1이면 세션이 남았을 수 있으니 이유를 고쳐 다시 실행합니다.
+6. BE를 켭니다. 회원은 다시 로그인하면 됩니다.
+
+`logout-all`을 빠뜨리거나 잘못 적으면 서버가 켜집니다. 아직 신청해 둔 이메일 변경 링크(24시간)는 이 명령으로 막히지 않습니다.
+
 ### 서버·테스트
 ```bash
 ./gradlew bootRun   # http://localhost:8080 (Swagger UI: /swagger-ui.html)
