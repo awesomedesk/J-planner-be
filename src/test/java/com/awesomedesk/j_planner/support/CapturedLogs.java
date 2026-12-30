@@ -31,6 +31,12 @@ public final class CapturedLogs implements AutoCloseable {
         return text(List.copyOf(events.list).stream().filter(e -> e.getLoggerName().equals(logger.getName()) && e.getLevel() == level).toList());
     }
 
+    /** 그 값이 들어 있는 기록을 "수준 로거" 로 (예외 스택 포함, 겹치면 한 번) */
+    public List<String> whoLogged(String value) {
+        return List.copyOf(events.list).stream().filter(e -> text(List.of(e)).contains(value))
+            .map(e -> e.getLevel() + " " + e.getLoggerName()).distinct().toList();
+    }
+
     private static String text(List<ILoggingEvent> list) {
         return list.stream()
             .map(e -> e.getFormattedMessage() + "\n" + (e.getThrowableProxy() == null ? "" : ThrowableProxyUtil.asString(e.getThrowableProxy())))

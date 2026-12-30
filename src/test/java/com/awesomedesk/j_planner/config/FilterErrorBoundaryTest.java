@@ -1,0 +1,237 @@
+package com.awesomedesk.j_planner.config;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.catchThrowable;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.Mockito.doThrow;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import ch.qos.logback.classic.Level;
+import com.awesomedesk.j_planner.api.v1.auth.google.GoogleAccounts;
+import com.awesomedesk.j_planner.api.v1.auth.google.GoogleOidcConfig;
+import com.awesomedesk.j_planner.api.v1.auth.google.GoogleSignupService;
+import com.awesomedesk.j_planner.common.auth.AuthUser;
+import com.awesomedesk.j_planner.common.auth.DeviceSessions;
+import com.awesomedesk.j_planner.common.auth.SessionLifetimeFilter;
+import com.awesomedesk.j_planner.common.error.GlobalExceptionHandler;
+import com.awesomedesk.j_planner.common.error.ProblemWriter;
+import com.awesomedesk.j_planner.support.CapturedLogs;
+import jakarta.servlet.Filter;
+import jakarta.servlet.RequestDispatcher;
+import jakarta.servlet.ServletException;
+import jakarta.servlet.http.Cookie;
+import java.time.Clock;
+import java.time.Duration;
+import java.util.concurrent.ConcurrentHashMap;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.boot.web.servlet.FilterRegistrationBean;
+import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Import;
+import org.springframework.session.MapSession;
+import org.springframework.session.MapSessionRepository;
+import org.springframework.session.web.http.SessionRepositoryFilter;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+/**
+ * 컨트롤러에 닿기 전(필터)에서 난 예외가 <b>앱 안에서</b> 어디까지 가고 무엇을 남기는지 (US-44, #333 PO 댓글 8222909513).
+ * 실제 설정({@link SecurityConfig}·구글 필터·{@link SessionLifetimeFilter})과 Spring Session 필터를 쓰고, 세션 저장소는 던지기만 하는 가짜다.
+ * <p>
+ * 이 시험은 서블릿 서버(톰캣)를 띄우지 않는다: 여기서 "밖으로 나간다"는 것은 앱이 예외를 서버에 넘긴다는 뜻까지다.
+ * 서버가 그 뒤 무엇을 출력하는지는 확인하지 않는다 (미검수).
+ * "남은 곳" 시험은 지금 원문이 남는 사실을 적어 둔 것이다 — 고치면 이 시험도 함께 바꾼다.
+ */
+@WebMvcTest(controllers = FilterErrorBoundaryTest.TestController.class,
+    properties = {"app.auth.google.client-id=synthetic", "app.auth.google.client-secret=synthetic",
+        "app.auth.google.authorization-uri=https://google.example.com/auth", "app.auth.google.token-uri=https://google.example.com/token",
+        "app.auth.google.jwk-set-uri=https://google.example.com/certs", "app.auth.google.issuer=https://google.example.com",
+        "app.web.base-url=https://jp.example.com"})
+@Import({FilterErrorBoundaryTest.TestController.class, FilterErrorBoundaryTest.Filters.class, SecurityConfig.class, GoogleOidcConfig.class, ProblemWriter.class})
+class FilterErrorBoundaryTest {
+
+    private static final String VALUE = "kim.synthetic@example.com";
+
+    @Autowired
+    MockMvc mvc;
+    @Autowired
+    ThrowingSessions sessions;
+    @MockitoBean
+    GoogleAccounts accounts;
+    @MockitoBean
+    GoogleSignupService signups;
+    @MockitoBean
+    DeviceSessions deviceSessions;
+
+    private CapturedLogs logs;
+
+    @RestController
+    static class TestController {
+
+        @GetMapping("/test/session")
+        String session(jakarta.servlet.http.HttpServletRequest request) {
+            request.getSession(true).setAttribute("k", "v");
+            return "ok";
+        }
+
+        @GetMapping("/test/session-empty")
+        void sessionWithoutBody(jakarta.servlet.http.HttpServletRequest request) {
+            request.getSession(true).setAttribute("k", "v");
+        }
+
+        @GetMapping("/test/fail")
+        void fail() {
+            throw new IllegalStateException(VALUE);
+        }
+    }
+
+    /** 세션 저장소(운영은 Redis)가 실패하는 경우 */
+    static class ThrowingSessions extends MapSessionRepository {
+
+        private boolean onRead;
+        private boolean onSave;
+
+        ThrowingSessions() {
+            super(new ConcurrentHashMap<>());
+        }
+
+        @Override
+        public MapSession findById(String id) {
+            if (onRead) {
+                throw new IllegalStateException("읽기 실패 " + VALUE);
+            }
+            return super.findById(id);
+        }
+
+        @Override
+        public void save(MapSession session) {
+            if (onSave) {
+                throw new IllegalStateException("저장 실패 " + VALUE);
+            }
+            super.save(session);
+        }
+    }
+
+    @TestConfiguration
+    static class Filters {
+
+        @Bean
+        ThrowingSessions throwingSessions() {
+            return new ThrowingSessions();
+        }
+
+        @Bean
+        FilterRegistrationBean<Filter> sessionFilter(ThrowingSessions sessions) {
+            FilterRegistrationBean<Filter> registration = new FilterRegistrationBean<>(new SessionRepositoryFilter<>(sessions));
+            registration.setOrder(SessionRepositoryFilter.DEFAULT_ORDER);
+            return registration;
+        }
+
+        @Bean
+        FilterRegistrationBean<SessionLifetimeFilter> lifetimeFilter() {
+            FilterRegistrationBean<SessionLifetimeFilter> registration =
+                new FilterRegistrationBean<>(new SessionLifetimeFilter(Clock.systemUTC(), Duration.ofDays(30), Duration.ofDays(14)));
+            registration.setOrder(SessionRepositoryFilter.DEFAULT_ORDER + 1);
+            return registration;
+        }
+    }
+
+    @BeforeEach
+    void watchLogs() {
+        sessions.onRead = false;
+        sessions.onSave = false;
+        logs = new CapturedLogs();
+    }
+
+    @AfterEach
+    void stop() {
+        logs.close();
+    }
+
+    @Test
+    @DisplayName("비교: 컨트롤러에서 난 예외는 앱이 500으로 끝내고 밖으로 넘기지 않는다. 로그에 값 없음")
+    void controllerErrorStaysInside() throws Exception {
+        mvc.perform(get("/test/fail")).andExpect(status().isInternalServerError());
+
+        assertThat(logs.of(GlobalExceptionHandler.class, Level.ERROR)).contains("Unhandled exception", "IllegalStateException");
+        assertThat(logs.whoLogged(VALUE)).isEmpty();
+    }
+
+    @Test
+    @DisplayName("세션 읽기 실패: 앱 처리기를 거치지 않고 예외가 원문째 서버로 넘어간다. 앱 로그에는 값이 없다(TRACE까지)")
+    void sessionReadError() {
+        sessions.onRead = true;
+
+        Throwable out = catchThrowable(() -> mvc.perform(get("/api/v1/anything").cookie(new Cookie("SESSION", "c3ludGhldGlj"))));
+
+        assertHandedOver(out, "읽기 실패");
+    }
+
+    @Test
+    @DisplayName("본문 없는 응답 뒤 세션 저장 실패: 역시 예외가 원문째 서버로 넘어가고 앱 로그에는 값이 없다")
+    void sessionSaveErrorAfterEmptyResponse() {
+        sessions.onSave = true;
+
+        Throwable out = catchThrowable(() -> mvc.perform(get("/test/session-empty")));
+
+        assertHandedOver(out, "저장 실패");
+    }
+
+    @Test
+    @DisplayName("남은 곳 ①: 본문을 쓰다 세션 저장이 거듭 실패하면 서버로 넘어가고, 스프링 MVC가 WARN으로 원문을 남긴다 (우리 처리기의 기록에는 없음)")
+    void sessionSaveErrorWhileWritingBody() {
+        sessions.onSave = true;
+
+        Throwable out = catchThrowable(() -> mvc.perform(get("/test/session")));
+
+        assertThat(out).isNotNull().hasStackTraceContaining("저장 실패 " + VALUE);
+        assertThat(logs.of(GlobalExceptionHandler.class, Level.ERROR)).contains("Unhandled exception").doesNotContain(VALUE);
+        assertThat(logs.whoLogged(VALUE)).filteredOn(line -> !line.startsWith("TRACE")) // 디스패처의 TRACE는 어느 환경에서도 켜지 않는다
+            .containsExactly("WARN org.springframework.web.servlet.mvc.method.annotation.ExceptionHandlerExceptionResolver");
+    }
+
+    @Test
+    @DisplayName("남은 곳 ②: 구글 연결 시작 확인 중 예상 못 한 예외는 스프링 시큐리티 필터가 500으로 끝내고 ERROR로 원문을 남긴다. 서버로 넘어가지는 않는다")
+    void googleStartError() throws Exception {
+        doThrow(new IllegalStateException("확인 실패 " + VALUE)).when(accounts).checkConnect(anyLong(), any());
+
+        String body = mvc.perform(get("/api/v1/me/identities/google/connect").with(authentication(new AuthUser(1L).toAuthentication())))
+            .andExpect(status().isInternalServerError()).andReturn().getResponse().getContentAsString();
+
+        assertThat(body).doesNotContain(VALUE);
+        assertThat(logs.whoLogged(VALUE))
+            .containsExactly("ERROR org.springframework.security.oauth2.client.web.OAuth2AuthorizationRequestRedirectFilter");
+    }
+
+    @Test
+    @DisplayName("서버가 오류 주소(/error)로 다시 부르면: 앱의 답과 로그에 예외 문구가 없다")
+    void errorPage() throws Exception {
+        IllegalStateException error = new IllegalStateException(VALUE);
+
+        String body = mvc.perform(get("/error")
+                .requestAttr(RequestDispatcher.ERROR_STATUS_CODE, 500)
+                .requestAttr(RequestDispatcher.ERROR_EXCEPTION, new ServletException(VALUE, error))
+                .requestAttr(RequestDispatcher.ERROR_MESSAGE, VALUE)
+                .requestAttr(RequestDispatcher.ERROR_REQUEST_URI, "/api/v1/anything"))
+            .andExpect(status().isInternalServerError()).andReturn().getResponse().getContentAsString();
+
+        assertThat(body).contains("\"status\":500").doesNotContain(VALUE);
+        assertThat(logs.whoLogged(VALUE)).isEmpty();
+    }
+
+    private void assertHandedOver(Throwable out, String message) {
+        assertThat(out).isNotNull().hasStackTraceContaining(message + " " + VALUE);
+        assertThat(logs.whoLogged(VALUE)).isEmpty();
+        assertThat(logs.of(GlobalExceptionHandler.class, Level.ERROR)).isEmpty();
+    }
+}
