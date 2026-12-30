@@ -14,6 +14,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.awesomedesk.j_planner.api.v1.user.MemberLock;
 import com.awesomedesk.j_planner.common.auth.DeviceSessions;
 import com.awesomedesk.j_planner.common.error.ApiException;
 import com.awesomedesk.j_planner.common.error.ErrorCode;
@@ -124,6 +125,8 @@ class EmailChangeLinkVoidTest {
         Object[] args = Arrays.stream(constructor.getParameterTypes()).map(parameter -> {
             if (parameter == JdbcTemplate.class) {
                 return jdbc;
+            } else if (parameter == MemberLock.class) {
+                return new MemberLock(jdbc);
             } else if (parameter == DeviceSessions.class) {
                 return sessions;
             } else if (parameter == TransactionTemplate.class) {

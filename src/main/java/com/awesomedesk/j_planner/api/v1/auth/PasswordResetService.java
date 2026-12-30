@@ -5,7 +5,6 @@ import com.awesomedesk.j_planner.common.net.ClientIp;
 import com.awesomedesk.j_planner.api.v1.user.MemberEmails;
 import com.awesomedesk.j_planner.common.audit.AuditEvent;
 import com.awesomedesk.j_planner.common.audit.AuditLogger;
-import com.awesomedesk.j_planner.common.auth.DeviceSessions;
 import com.awesomedesk.j_planner.common.error.ApiException;
 import com.awesomedesk.j_planner.common.error.ErrorCode;
 import com.awesomedesk.j_planner.common.error.TooManyRequestsException;
@@ -49,14 +48,13 @@ public class PasswordResetService {
     private final AuthMailer mailer;
     private final RateLimits rateLimits;
     private final LoginRateLimiter loginRateLimiter;
-    private final DeviceSessions deviceSessions;
     private final AuditLogger audit;
     private final Clock clock;
     private final String webBaseUrl;
 
     public PasswordResetService(JdbcTemplate jdbc, MemberEmails memberEmails, ClientIp clientIp, PasswordResetTokens tokens, PasswordPolicy passwordPolicy, PasswordEncoder encoder,
                                 AuthMailer mailer, RateLimits rateLimits, LoginRateLimiter loginRateLimiter,
-                                DeviceSessions deviceSessions, AuditLogger audit, Clock clock,
+                                AuditLogger audit, Clock clock,
                                 @Value("${app.web.base-url}") String webBaseUrl) {
         this.jdbc = jdbc;
         this.memberEmails = memberEmails;
@@ -67,7 +65,6 @@ public class PasswordResetService {
         this.mailer = mailer;
         this.rateLimits = rateLimits;
         this.loginRateLimiter = loginRateLimiter;
-        this.deviceSessions = deviceSessions;
         this.audit = audit;
         this.clock = clock;
         this.webBaseUrl = webBaseUrl.endsWith("/") ? webBaseUrl.substring(0, webBaseUrl.length() - 1) : webBaseUrl;
@@ -123,7 +120,6 @@ public class PasswordResetService {
         if (userId == null) {
             throw new ApiException(ErrorCode.TOKEN_INVALID); // 그 사이 다른 요청이 먼저 씀
         }
-        deviceSessions.endAll(userId);
         MemberEmails.Contact member = memberEmails.contact(userId);
         String email = member.email();
         audit.user(userId, AuditEvent.PASSWORD_CHANGED, http, Map.of("method", "RESET"));

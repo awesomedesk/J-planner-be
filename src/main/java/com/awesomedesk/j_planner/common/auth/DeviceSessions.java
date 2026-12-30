@@ -73,6 +73,12 @@ public class DeviceSessions {
         SecurityContextHolder.clearContext();
     }
 
+    /** 이 요청의 세션이 저장소에 아직 있는지 — 요청이 도는 사이 다른 기기에서 로그아웃시켰으면 false */
+    public boolean isAlive(HttpServletRequest request) {
+        HttpSession session = request.getSession(false);
+        return session != null && sessions.findById(session.getId()) != null;
+    }
+
     /** 이 기기 빼고 모두 로그아웃. 지운 수 */
     public int endOthers(long userId, String currentSessionId) {
         int count = 0;

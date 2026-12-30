@@ -3,6 +3,7 @@ package com.awesomedesk.j_planner.api.v1.auth;
 import com.awesomedesk.j_planner.common.log.ErrorSummary;
 import com.awesomedesk.j_planner.common.net.ClientIp;
 import com.awesomedesk.j_planner.api.v1.user.MemberEmails;
+import com.awesomedesk.j_planner.api.v1.user.MemberLock;
 import com.awesomedesk.j_planner.common.audit.AuditEvent;
 import com.awesomedesk.j_planner.common.audit.AuditLogger;
 import com.awesomedesk.j_planner.common.auth.DeviceSessions;
@@ -57,11 +58,12 @@ public class EmailChangeService {
     private final DeviceSessions deviceSessions;
     private final AuditLogger audit;
     private final TransactionTemplate transaction;
+    private final MemberLock memberLock;
     private final Clock clock;
     private final String webBaseUrl;
 
     public EmailChangeService(JdbcTemplate jdbc, MemberEmails memberEmails, ClientIp clientIp, Reauthentication reauthentication, LoginMethods loginMethods, RateLimits rateLimits,
-                              AuthMailer mailer, DeviceSessions deviceSessions, AuditLogger audit, TransactionTemplate transaction, Clock clock,
+                              AuthMailer mailer, DeviceSessions deviceSessions, AuditLogger audit, TransactionTemplate transaction, MemberLock memberLock, Clock clock,
                               @Value("${app.web.base-url}") String webBaseUrl) {
         this.jdbc = jdbc;
         this.memberEmails = memberEmails;
@@ -73,6 +75,7 @@ public class EmailChangeService {
         this.deviceSessions = deviceSessions;
         this.audit = audit;
         this.transaction = transaction;
+        this.memberLock = memberLock;
         this.clock = clock;
         this.webBaseUrl = webBaseUrl.endsWith("/") ? webBaseUrl.substring(0, webBaseUrl.length() - 1) : webBaseUrl;
     }
@@ -103,6 +106,10 @@ public class EmailChangeService {
         LocalDateTime now = now();
         String token = SignupTokens.newToken();
         transaction.executeWithoutResult(status -> {
+            memberLock.lock(userId);
+            if (!deviceSessions.isAlive(http)) { // 기다리는 사이 비밀번호가 바뀌어 로그아웃된 기기 (#499)
+                throw new ApiException(ErrorCode.UNAUTHENTICATED);
+            }
             jdbc.update("DELETE FROM auth_tokens WHERE user_id = ? AND purpose = ?", userId, PURPOSE); // 이전 링크는 남기지 않는다 (보관 유예 0일, #353)
             jdbc.update("INSERT INTO auth_tokens (user_id, purpose, token_hash, new_email, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?)",
                 userId, PURPOSE, SignupTokens.hash(token), email, now.plus(LINK_LIFETIME), now);
@@ -126,9 +133,14 @@ public class EmailChangeService {
         }
         byte[] tokenHash = SignupTokens.hash(token.strip());
         LocalDateTime now = now();
+        // 주인은 트랜잭션 밖에서 찾는다 — 안에서 먼저 읽으면 잠금을 기다리는 사이 바뀐 다른 회원의 이메일이 보이지 않는다
+        List<Long> owner = jdbc.queryForList("SELECT user_id FROM auth_tokens WHERE token_hash = ? AND purpose = ?", Long.class, tokenHash, PURPOSE);
+        if (owner.isEmpty()) {
+            throw new ApiException(ErrorCode.TOKEN_INVALID);
+        }
         Long userId;
         try {
-            userId = transaction.execute(status -> change(tokenHash, now));
+            userId = transaction.execute(status -> change(owner.getFirst(), tokenHash, now));
         } catch (DuplicateKeyException race) { // 같은 이메일로 동시에 가입·변경
             throw new ApiException(ErrorCode.TOKEN_INVALID);
         }
@@ -139,18 +151,23 @@ public class EmailChangeService {
         audit.user(userId, AuditEvent.EMAIL_CHANGED, http, Map.of());
     }
 
-    /** 토큰을 쓰고 이메일을 바꾼다. 토큰이 없거나 만료·사용됨, 또는 그 사이 같은 이메일 회원이 생겼으면 null(토큰은 무효로) */
-    private Long change(byte[] tokenHash, LocalDateTime now) {
+    /**
+     * 토큰을 쓰고 이메일을 바꾼다. 토큰이 없거나 만료·사용됨, 또는 그 사이 같은 이메일 회원이 생겼으면 null(토큰은 무효로).
+     * 정지됐거나 링크를 만든 뒤 회원 행이 바뀌었어도 null (#499) — 어드민의 정지·해제는 updated_at을 바꾸므로(07 11-6)
+     * 정지를 풀어도 예전 링크는 되살아나지 않는다. 그 사이 이름을 바꿨을 때도 무효라 다시 신청해야 한다.
+     */
+    private Long change(long userId, byte[] tokenHash, LocalDateTime now) {
+        MemberLock.State member = memberLock.lock(userId);
         List<Map<String, Object>> found = jdbc.queryForList(
-            "SELECT user_id, new_email FROM auth_tokens WHERE token_hash = ? AND purpose = ? AND used_at IS NULL AND expires_at > ? FOR UPDATE",
+            "SELECT new_email, created_at FROM auth_tokens WHERE token_hash = ? AND purpose = ? AND used_at IS NULL AND expires_at > ? FOR UPDATE",
             tokenHash, PURPOSE, now);
-        if (found.isEmpty()) {
+        if (member == null || found.isEmpty()) {
             return null;
         }
-        long userId = ((Number) found.getFirst().get("user_id")).longValue();
         String email = (String) found.getFirst().get("new_email");
         jdbc.update("DELETE FROM auth_tokens WHERE user_id = ? AND purpose = ?", userId, PURPOSE); // 쓴 토큰은 남기지 않는다 (#353)
-        if (memberEmails.taken(email)) {
+        boolean changedSince = member.updatedAt().isAfter((LocalDateTime) found.getFirst().get("created_at"));
+        if (member.suspended() || changedSince || memberEmails.taken(email)) {
             return null;
         }
         jdbc.update("DELETE FROM pending_signups WHERE email = ?", email); // 이메일 하나에 계정 하나 (D-061)

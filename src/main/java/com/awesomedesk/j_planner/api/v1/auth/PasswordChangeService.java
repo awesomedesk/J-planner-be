@@ -1,5 +1,6 @@
 package com.awesomedesk.j_planner.api.v1.auth;
 
+import com.awesomedesk.j_planner.api.v1.user.MemberLock;
 import com.awesomedesk.j_planner.common.audit.AuditEvent;
 import com.awesomedesk.j_planner.common.audit.AuditLogger;
 import com.awesomedesk.j_planner.common.auth.DeviceSessions;
@@ -16,6 +17,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * 비밀번호 변경·추가 {@code PUT /me/password} (US-37, 08 13-4).
@@ -38,14 +40,22 @@ public class PasswordChangeService {
     private final AuditLogger audit;
     private final AuthMailer mailer;
     private final Clock clock;
+    private final MemberLock memberLock;
+    private final TransactionTemplate transaction;
 
     public void change(long userId, String newPassword, HttpServletRequest http) {
         reauthentication.require(http);
         passwordPolicy.check(newPassword, "newPassword");
-        passwordCredentials.setEncoded(userId, encoder.encode(newPassword), LocalDateTime.now(clock).withNano(0));
-
+        String hash = encoder.encode(newPassword);
         String current = http.getSession(false) == null ? "" : http.getSession(false).getId();
-        deviceSessions.endOthers(userId, current);
+        transaction.executeWithoutResult(status -> {
+            memberLock.lock(userId);
+            passwordCredentials.setEncoded(userId, hash, LocalDateTime.now(clock).withNano(0));
+            // 뺏은 사람이 신청해 둔 이메일 변경 링크로 계정을 다시 가져가지 못하게 (#499)
+            jdbc.update("DELETE FROM auth_tokens WHERE user_id = ? AND purpose = ?", userId, EmailChangeService.PURPOSE);
+            // 잠근 채로 로그아웃 — 기다리던 다른 기기의 이메일 변경 신청이 새 링크를 만들지 못한다
+            deviceSessions.endOthers(userId, current);
+        });
         audit.user(userId, AuditEvent.PASSWORD_CHANGED, http, Map.of("method", "CHANGE"));
         Map<String, Object> member = jdbc.queryForMap("SELECT email, name FROM users WHERE user_id = ?", userId);
         String email = (String) member.get("email");
