@@ -31,6 +31,7 @@ DIR=""          # 이번 실행의 폴더: $ROOT/up 또는 $ROOT/test
 PW=""           # 이번 실행의 비밀번호 (이 셸 안에만)
 MYSQL_PORT=""
 REDIS_PORT=""
+DB=mysql        # SQL을 보낼 컨테이너: mysql 또는 mysql-sysdate (check_sysdate_is_now에서만)
 
 say() { printf '%s\n' "$*"; }
 fail() { printf '멈춤: %s\n' "$*" >&2; exit 1; }
@@ -85,11 +86,7 @@ start_containers() {
     sh -c 'exec redis-server --save "" --appendonly no --requirepass "$JP_QA_REDIS_PASSWORD"' >/dev/null
 
   local kind
-  for kind in mysql redis; do
-    is_ours "$kind" || fail "방금 만든 $kind 컨테이너를 확인하지 못했습니다"
-    [ -z "$(docker container inspect -f '{{range .Mounts}}{{if ne .Type "tmpfs"}}{{.Type}} {{end}}{{end}}' "$(cid "$kind")")" ] \
-      || fail "$kind 컨테이너에 볼륨이나 폴더가 연결돼 있습니다"
-  done
+  for kind in mysql redis; do verify_container "$kind"; done
   MYSQL_PORT="$(own_port mysql 3306)" || exit 1
   REDIS_PORT="$(own_port redis 6379)" || exit 1
 
@@ -99,6 +96,12 @@ start_containers() {
   databases="$(mysql_query "SELECT COUNT(*) FROM information_schema.schemata WHERE schema_name NOT IN ('information_schema','mysql','performance_schema','sys')")"
   [ "$databases" = 0 ] || fail "새 MySQL이 비어 있지 않습니다"
   say "전용 MySQL 127.0.0.1:$MYSQL_PORT, Redis 127.0.0.1:$REDIS_PORT (메모리 저장, 빈 DB 확인)"
+}
+
+verify_container() { # 방금 만든 것이 우리 것이고 메모리에만 저장하는지
+  is_ours "$1" || fail "방금 만든 $1 컨테이너를 확인하지 못했습니다"
+  [ -z "$(docker container inspect -f '{{range .Mounts}}{{if ne .Type "tmpfs"}}{{.Type}} {{end}}{{end}}' "$(cid "$1")")" ] \
+    || fail "$1 컨테이너에 볼륨이나 폴더가 연결돼 있습니다"
 }
 
 # 기록한 컨테이너의 공개 주소. 127.0.0.1의 임의 포트가 아니면 실패 — 공유 DB(3306)·Redis(6379)로 새지 않게
@@ -114,7 +117,7 @@ own_port() { # $1 = mysql | redis, $2 = 컨테이너 안 포트
 
 mysql_query() {
   # shellcheck disable=SC2016
-  docker exec "$(cid mysql)" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -h127.0.0.1 -uroot -N -B -e "$1"' sh "$1"
+  docker exec "$(cid "$DB")" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -h127.0.0.1 -uroot -N -B -e "$1"' sh "$1"
 }
 mysql_ready() { [ "$(mysql_query 'SELECT 1' 2>/dev/null)" = 1 ]; }
 redis_ready() {
@@ -192,6 +195,7 @@ teardown() {
   [ ! -L "$DIR" ] && [ -f "$DIR/run-id" ] || fail "$DIR 이 이 스크립트가 만든 폴더가 아닙니다"
   stop_server
   remove_container mysql
+  remove_container mysql-sysdate
   remove_container redis
   rm -rf -- "${DIR:?}"
 }
@@ -279,18 +283,18 @@ run_gradle_jar() {
 # 권한 SQL 파일 하나를 root로 실행. 비밀번호 자리표시자는 이번 실행의 값으로 채워 표준 입력으로만 넘긴다
 apply_grants() { # $1 = db/grants의 파일 이름
   local sql app='${JP_APP_DB_PASSWORD}' migrate='${JP_MIGRATE_DB_PASSWORD}'
-  is_ours mysql || fail "권한을 적용할 임시 MySQL이 없습니다"
+  is_ours "$DB" || fail "권한을 적용할 임시 MySQL이 없습니다"
   sql="$(cat "$DIR/src/db/grants/$1")" || fail "권한 파일 $1 이 없습니다"
   sql="${sql//"$app"/$PW}"
   sql="${sql//"$migrate"/$PW}"
   # shellcheck disable=SC2016
-  printf '%s\n' "$sql" | docker exec -i "$(cid mysql)" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -h127.0.0.1 -uroot' > "$DIR/grants.out" 2>&1 \
+  printf '%s\n' "$sql" | docker exec -i "$(cid "$DB")" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -h127.0.0.1 -uroot' > "$DIR/grants.out" 2>&1 \
     || fail "권한 SQL $1 실행 실패: $(grep -m1 ERROR "$DIR/grants.out" | cut -c1-200 || true)"
 }
 
 query_as() { # $1 = 계정, $2 = SQL
   # shellcheck disable=SC2016
-  docker exec "$(cid mysql)" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -h127.0.0.1 -u"$1" -N -B -e "$2"' sh "$1" "$2"
+  docker exec "$(cid "$DB")" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -h127.0.0.1 -u"$1" -N -B -e "$2"' sh "$1" "$2"
 }
 
 # 정해진 오류 번호(기본 1142 = 권한 없음)로 막혀야 한다. 다른 오류로 실패한 것은 막힌 것으로 치지 않는다
@@ -338,9 +342,8 @@ seed_audit_rows() {
   mysql_query "SET SESSION time_zone = '+09:00'; DELETE FROM jp.audit_logs WHERE event LIKE 'QA_PURGE%'; INSERT INTO jp.audit_logs (actor, event, created_at) VALUES ('SYSTEM', 'QA_PURGE_NEW', SYSDATE()), ('SYSTEM', 'QA_PURGE_KEEP', SYSDATE() - INTERVAL 1 YEAR + INTERVAL 1 HOUR), ('SYSTEM', 'QA_PURGE_OLD', SYSDATE() - INTERVAL 1 YEAR - INTERVAL 1 HOUR)" \
     || fail "시험용 감사 기록을 넣지 못했습니다"
 }
-only_old_purged() {
-  [ "$(mysql_query "SELECT GROUP_CONCAT(event ORDER BY event) FROM jp.audit_logs WHERE event LIKE 'QA_PURGE%'")" = "QA_PURGE_KEEP,QA_PURGE_NEW" ]
-}
+audit_rows_left() { mysql_query "SELECT GROUP_CONCAT(event ORDER BY event) FROM jp.audit_logs WHERE event LIKE 'QA_PURGE%'"; }
+only_old_purged() { [ "$(audit_rows_left)" = "QA_PURGE_KEEP,QA_PURGE_NEW" ]; }
 
 check_audit_purge() {
   local call="CALL jp.purge_old_audit_logs()" future="SET timestamp = UNIX_TIMESTAMP() + 315360000" trick deleted
@@ -374,6 +377,31 @@ check_audit_purge() {
   mysql_query "GRANT EXECUTE ON PROCEDURE jp.purge_old_audit_logs TO 'jp_app'@'%'" || fail "실행 권한을 돌려주지 못했습니다"
   app_allowed "$call"
   say "  정리 프로시저: 시각·시간대를 속여도 1년 지난 것만 지우고 최근 기록은 남음, 권한을 거두면 멈춤"
+}
+
+# SYSDATE()까지 속일 수 있게 켠 MySQL에서는 프로시저가 지우지 않고 멈춰야 한다 (#512). 포트를 열지 않고 확인이 끝나면 바로 지운다
+check_sysdate_is_now() {
+  local call="CALL jp.purge_old_audit_logs()" trick
+  MYSQL_ROOT_PASSWORD="$PW" docker run -d --pull=never --cidfile "$DIR/mysql-sysdate.cid" --label "$LABEL=$RUN_ID" \
+    --tmpfs /var/lib/mysql:size=1g -e MYSQL_ROOT_PASSWORD "$MYSQL_IMAGE" --sysdate-is-now >/dev/null
+  verify_container mysql-sysdate
+  DB=mysql-sysdate
+  wait_for "sysdate-is-now MySQL" mysql_ready
+  # 프로시저가 쓰는 칸만 있는 표
+  mysql_query "CREATE DATABASE jp; CREATE TABLE jp.audit_logs (audit_id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY, actor VARCHAR(10) NOT NULL, event VARCHAR(30) NOT NULL, created_at DATETIME NOT NULL)" \
+    || fail "sysdate-is-now 시험용 표를 만들지 못했습니다"
+  apply_grants 10-accounts.sql
+  apply_grants 40-audit-purge.sql
+  [ "$(query_as jp_app "SET timestamp = 1; SELECT YEAR(SYSDATE()) < 2000")" = 1 ] || fail "--sysdate-is-now가 켜지지 않아 시험할 수 없습니다"
+  seed_audit_rows
+  for trick in "" "SET timestamp = UNIX_TIMESTAMP() + 315360000; "; do
+    app_denied "$trick$call" 1644 # 프로시저가 스스로 멈춘 오류
+  done
+  [ "$(audit_rows_left)" = "QA_PURGE_KEEP,QA_PURGE_NEW,QA_PURGE_OLD" ] || fail "sysdate-is-now로 켠 MySQL에서 감사 기록이 지워졌습니다"
+  DB=mysql
+  remove_container mysql-sysdate
+  rm -f -- "$DIR/mysql-sysdate.cid"
+  say "  sysdate-is-now로 켠 MySQL: 지우지 않고 멈춤"
 }
 
 start_grant_server() { # $1 = 계정
@@ -436,6 +464,7 @@ check_grants() {
   check_app_privileges
   apply_grants 40-audit-purge.sql
   check_audit_purge
+  check_sysdate_is_now
   start_grant_server jp_app
   check_app_flow
   seed_audit_rows

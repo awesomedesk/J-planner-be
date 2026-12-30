@@ -2,6 +2,7 @@ package com.awesomedesk.j_planner.common.audit;
 
 import com.awesomedesk.j_planner.common.log.ErrorSummary;
 import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Tags;
 import java.time.Clock;
@@ -60,6 +61,9 @@ public class AuditLogPurger {
         this.oldestOverdueSeconds = registry.gauge("jp.retention.oldest.overdue.age.seconds", table, new AtomicLong());
         this.oldestRow = registry.gauge("jp.retention.oldest.row.timestamp.seconds", table, new AtomicLong()); // 0 = 기록 없음·아직 안 봄
         this.lastSuccess = registry.gauge("jp.retention.last.success", Tags.of("job", JOB), new AtomicLong());
+        // 실제로 지우는 서버만 1. 앱이 켜질 때 바로 보인다 — 알림이 꺼진 서버·개수만 세는 서버를 거른다 (#512)
+        int active = enabled && !dryRun ? 1 : 0;
+        Gauge.builder("jp.retention.active", () -> active).tag("job", JOB).register(registry);
     }
 
     /** 매일 05:10 KST (휴면 04:10, 지운 작성 데이터 04:40 뒤). 시각 설정은 격리 검수(qa-env.sh)용 */

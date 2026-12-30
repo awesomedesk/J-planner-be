@@ -70,10 +70,12 @@ BE가 매일 05:10(한국 시간)에 프로시저 `jp.purge_old_audit_logs`를 �
 
 | 지표 (Prometheus 이름) | 뜻 |
 |---|---|
+| `jp_retention_active{job="audit-logs"}` | 1 = 켜져 있고 실제로 지움, 0 = 꺼짐 또는 개수만 세기. 앱이 켜질 때 바로 나온다 |
 | `jp_retention_failures_total{job="audit-logs"}` | 실패한 횟수 |
 | `jp_retention_oldest_row_timestamp_seconds{table="audit_logs"}` | 가장 오래된 기록의 시각 (0 = 기록 없음 또는 아직 돌지 않음) |
 | `jp_retention_oldest_overdue_age_seconds{table="audit_logs"}` | 1년을 넘긴 뒤 얼마나 밀렸는지 |
 | `jp_retention_overdue_rows{table="audit_logs"}`, `jp_retention_deleted_total{table="audit_logs"}` | 남은 대상, 지운 수 |
 | `jp_retention_last_success{job="audit-logs"}` | 마지막으로 성공한 시각 (0 = 아직 없음·꺼짐) |
 
-알림 규칙 이름(만드는 일은 ADMIN): `JpAuditLogPurgeFailed`(실패가 늘어남), `JpAuditLogPurgeOverdue`(3일 넘게 밀림). 꺼져 있거나 개수만 세는 서버는 빼야 한다.
+알림 규칙 이름(만드는 일은 ADMIN): `JpAuditLogPurgeFailed`(실패가 늘어남), `JpAuditLogPurgeOverdue`(3일 넘게 밀림). 꺼져 있거나 개수만 세는 서버는 `jp_retention_active`로 뺀다.
+`job`은 Prometheus가 수집 이름으로 쓰는 태그라, 수집한 뒤에는 위 `job="audit-logs"`가 `exported_job="audit-logs"`로 보인다. ADMIN 규칙이 여기에 맞춰져 있으니 태그 이름을 바꾸지 않는다 (#512).
