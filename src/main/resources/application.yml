@@ -68,6 +68,10 @@ app:
   # 계정 메일 보내는 주소 (D-074). 지금은 가짜 발송(LoggingAuthMailer) — 실제 발송은 도메인 구입·배포 준비 때
   mail:
     from: ${JP_MAIL_FROM:no-reply@awesomedesk.co.kr}
+  # 파일 로그(logs/logFile.날짜.번호.log) 보관 일수 (#493). 운영은 기본값 없음 — application-prd.yml
+  log:
+    file:
+      retention-days: ${JP_LOG_RETENTION_DAYS:30}
   # 지운 작성 데이터(일정·Todo·D-Day·일기·메모·카테고리) 보관 일수 — 지나면 매일 04:40 완전 삭제 (D-125, DeletedContentPurger)
   retention:
     deleted-content:

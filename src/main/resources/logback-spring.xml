@@ -13,14 +13,19 @@
   <property name="FILE_LOG_PATTERN"
     value="[%d{yyyy-MM-dd HH:mm:ss}:%-3relative] %-5level ${PID:-} --- [%15.15thread] %-40logger{36} : %msg%n"/>
   <property name="LOGS_ABSOLUTE_PATH" value="./logs" />
+  <!-- 보관 일수 (#493): application.yml app.log.file.retention-days. LogFileSettings가 1 이상인지 확인한다 -->
+  <springProperty name="LOG_RETENTION_DAYS" source="app.log.file.retention-days" />
   <appender name="FILE" class="ch.qos.logback.core.rolling.RollingFileAppender">
     <file>${LOGS_ABSOLUTE_PATH}/logback.log</file>
     <encoder>
       <pattern>${FILE_LOG_PATTERN}</pattern>
     </encoder>
-    <rollingPolicy class="ch.qos.logback.core.rolling.TimeBasedRollingPolicy">
-      <fileNamePattern>${LOGS_ABSOLUTE_PATH}/logFile.%d{yyyy-MM-dd_HH-mm-ss}.log</fileNamePattern>
-      <maxHistory>720</maxHistory>
+    <!-- maxHistory는 fileNamePattern의 가장 작은 시간 단위로 센다 — %d를 하루보다 잘게 바꾸면 보관 기간도 줄어든다 (#493).
+         지우기는 파일이 넘어갈 때(날짜가 바뀐 뒤 첫 로그, 또는 100MB) 한다. 3GB는 넘어간 파일의 합계다 -->
+    <rollingPolicy class="ch.qos.logback.core.rolling.SizeAndTimeBasedRollingPolicy">
+      <fileNamePattern>${LOGS_ABSOLUTE_PATH}/logFile.%d{yyyy-MM-dd}.%i.log</fileNamePattern>
+      <maxFileSize>100MB</maxFileSize>
+      <maxHistory>${LOG_RETENTION_DAYS}</maxHistory>
       <totalSizeCap>3GB</totalSizeCap>
     </rollingPolicy>
   </appender>

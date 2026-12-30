@@ -106,6 +106,7 @@ The project uses Gradle with wrapper scripts (`gradlew` for Unix/Mac, `gradlew.b
   Bind to 127.0.0.1 only (no password locally), no persistence (just log in again). 8.2 = the Extended (LTS-like) 8.x release; production uses 8.2 too. Code uses only basic commands (INCR, EXPIRE, SET) — no 8.8+ commands such as INCREX. Stop brew Redis first if it runs (`brew services stop redis`). `tst`/`prd` read `JP_REDIS_HOST`, `JP_REDIS_PORT`, `JP_REDIS_USERNAME`, `JP_REDIS_PASSWORD`
 - Secrets: local DB password comes from `.env` in the project root (git-ignored, imported via `spring.config.import: optional:file:.env[.properties]`), e.g. `JP_DB_PASSWORD=...`, `JP_TEST_DB_PASSWORD=...`. `tst`/`prd` read `JP_DB_URL`, `JP_DB_USERNAME`, `JP_DB_PASSWORD`, `JP_CORS_ORIGINS`, `JP_WEB_BASE_URL` (FE address for mail links, no default) from the environment. `JP_MAIL_FROM` defaults to `no-reply@awesomedesk.co.kr`
 
+- File log (`logs/logback.log` → `logs/logFile.<date>.<n>.log`, #493): kept `JP_LOG_RETENTION_DAYS` days (default 30; **no default in `prd`** until the owner decides, product #475), rolled files capped at 3 GB in total. logback counts `maxHistory` in the smallest unit of the file name pattern, so keep `%d` daily. `LogFileRetentionTest` runs the real config in a temp folder. Not covered: console output, `access.*`, `fake-mail.log`, old per-second files
 - Local profile writes a request log (method, path, status, ms) to `logs/access.YYYY-MM-DD.log` — use it to check what the server actually returned
 
 ### API spec / Swagger UI
