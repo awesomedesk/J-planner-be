@@ -81,7 +81,8 @@ public abstract class IntegrationTest {
 
     /** 회원을 하나 더 만든다 (가입한 것처럼 기본 데이터 포함). 가입 API(US-33)가 생기기 전이라 DB에 직접 넣는다 */
     protected long createUser(String email) {
-        jdbc.update("INSERT INTO users (email, name, status) VALUES (?, '회원', 'ACTIVE')", email);
+        // 수정 시각은 테스트의 '지금' — DB의 실제 시각이면 이메일 변경 링크보다 나중이 되어 링크가 무효가 된다 (#499)
+        jdbc.update("INSERT INTO users (email, name, status, updated_at) VALUES (?, '회원', 'ACTIVE', ?)", email, java.time.LocalDateTime.now(clock).withNano(0));
         long userId = jdbc.queryForObject("SELECT user_id FROM users WHERE email = ?", Long.class, email);
         userDataInitializer.createDefaults(userId);
         return userId;
