@@ -29,7 +29,7 @@ public final class AuthMails {
     /** @param name 쓰지 않는다 (위 설명). {@link AuthMailer}와 모양을 맞추려고 받는다 */
     public static AuthMail signupVerification(String to, String name, String link) {
         return mail(to, null, "이메일을 인증해 주세요",
-            "아래 링크를 누르면 가입이 끝나요.",
+            "아래 링크를 열고 [인증 끝내기]를 누르면 가입이 완료돼요.",
             link,
             "링크는 가입을 신청한 때부터 24시간 동안 한 번만 쓸 수 있어요.",
             "가입한 적이 없다면 이 메일을 무시해 주세요. 인증하지 않으면 계정이 만들어지지 않아요.");
@@ -63,7 +63,7 @@ public final class AuthMails {
 
     public static AuthMail emailChange(String to, String name, String link) {
         return mail(to, name, "새 이메일을 인증해 주세요",
-            "아래 링크를 누르면 로그인 이메일이 이 주소로 바뀌어요.",
+            "아래 링크를 열고 [이메일 변경 인증하기]를 누르면 로그인 이메일이 이 주소로 바뀌어요. 모든 기기에서 로그아웃되니 새 이메일로 다시 로그인해 주세요.",
             link,
             "링크는 24시간 동안 한 번만 쓸 수 있어요.",
             "요청한 적이 없다면 이 메일을 무시해 주세요. 인증하지 않으면 이메일은 바뀌지 않아요.");
