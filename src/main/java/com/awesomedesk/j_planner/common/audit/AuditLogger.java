@@ -17,7 +17,7 @@ import tools.jackson.databind.json.JsonMapper;
 
 /**
  * 보안 감사 기록 audit_logs (07-db-design.md 11-2, 이벤트 목록 08 13-8).
- * 실패(401·403·429)도 남겨야 하므로 부른 쪽 트랜잭션과 따로 바로 저장한다.
+ * 실패(401·403·429)도 남겨야 하므로 부른 쪽 트랜잭션과 따로 바로 저장한다 ({@link #userWithChange}만 예외).
  * detail에는 이메일·비밀번호·토큰·본문을 넣지 않는다 (부르는 쪽 책임, 키·값은 코드 값만).
  */
 @Slf4j
@@ -35,6 +35,20 @@ public class AuditLogger {
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void user(Long userId, AuditEvent event, HttpServletRequest request, Map<String, String> detail) {
+        insert(userId, event, request, detail);
+        count(event, detail == null ? Map.of() : detail);
+    }
+
+    /**
+     * 부른 쪽 트랜잭션에 함께 묶는 기록 (D-146, #333): 하려던 일이 취소되면 기록도 없고, 기록하지 못하면 그 일도 취소된다.
+     * "끝났다"는 기록이 사실과 어긋나면 안 될 때만 쓴다. 실패·제한 기록은 {@link #user}. 커밋 전이라 지표는 세지 않는다.
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void userWithChange(long userId, AuditEvent event, HttpServletRequest request, Map<String, String> detail) {
+        insert(userId, event, request, detail);
+    }
+
+    private void insert(Long userId, AuditEvent event, HttpServletRequest request, Map<String, String> detail) {
         String userAgent = request.getHeader(HttpHeaders.USER_AGENT);
         if (userAgent != null && userAgent.length() > USER_AGENT_MAX) {
             userAgent = userAgent.substring(0, USER_AGENT_MAX);
@@ -43,7 +57,6 @@ public class AuditLogger {
             userId, event.name(), clientIp.of(request), userAgent,
             detail == null || detail.isEmpty() ? null : jsonMapper.writeValueAsString(detail),
             LocalDateTime.now(clock).withNano(0));
-        count(event, detail == null ? Map.of() : detail);
     }
 
     /**

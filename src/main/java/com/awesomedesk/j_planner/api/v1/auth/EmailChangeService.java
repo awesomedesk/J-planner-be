@@ -35,8 +35,8 @@ import org.springframework.transaction.support.TransactionTemplate;
  *       → 이미 회원(409 + loginMethods) → 새 주소로 인증 링크(24시간, 이전 링크 무효) + 기존 주소에 알림 → 202.
  *       인증 전까지 이메일은 그대로 (바꿀 주소는 auth_tokens.new_email에만)</li>
  *   <li>인증 {@code POST /me/email/verify} (로그인 없이 — 메일을 다른 기기에서 열 수 있음): IP별 분당 10회(429 email-verify-ip)
- *       → 토큰 확인 → 그 사이 같은 이메일 회원이 생겼으면 400 TOKEN_INVALID → 이메일 바꿈 + 같은 이메일 임시 가입 삭제(한 트랜잭션)
- *       → 모든 기기 로그아웃 + EMAIL_CHANGED → 204. 자동 로그인 안 함</li>
+ *       → 토큰 확인 → 그 사이 같은 이메일 회원이 생겼으면 400 TOKEN_INVALID → 이메일 바꿈 + 같은 이메일 임시 가입 삭제
+ *       + EMAIL_CHANGED + 모든 기기 로그아웃(한 트랜잭션 — 하나라도 실패하면 이메일은 그대로, D-146) → 204. 자동 로그인 안 함</li>
  * </ol>
  * 링크 주소는 설정 {@code app.web.base-url}만 쓴다 (요청 Host를 쓰지 않음).
  */
@@ -141,15 +141,13 @@ public class EmailChangeService {
         }
         Long userId;
         try {
-            userId = transaction.execute(status -> change(owner.getFirst(), tokenHash, now));
+            userId = transaction.execute(status -> change(owner.getFirst(), tokenHash, now, http));
         } catch (DuplicateKeyException race) { // 같은 이메일로 동시에 가입·변경
             throw new ApiException(ErrorCode.TOKEN_INVALID);
         }
         if (userId == null) {
             throw new ApiException(ErrorCode.TOKEN_INVALID);
         }
-        deviceSessions.endAll(userId, http);
-        audit.user(userId, AuditEvent.EMAIL_CHANGED, http, Map.of());
     }
 
     /**
@@ -157,7 +155,7 @@ public class EmailChangeService {
      * 정지됐거나 링크를 만든 뒤 회원 행이 바뀌었어도 null (#499) — 어드민의 정지·해제는 updated_at을 바꾸므로(07 11-6)
      * 정지를 풀어도 예전 링크는 되살아나지 않는다. 그 사이 이름을 바꿨을 때도 무효라 다시 신청해야 한다.
      */
-    private Long change(long userId, byte[] tokenHash, LocalDateTime now) {
+    private Long change(long userId, byte[] tokenHash, LocalDateTime now, HttpServletRequest http) {
         MemberLock.State member = memberLock.lock(userId);
         List<Map<String, Object>> found = jdbc.queryForList(
             "SELECT new_email, created_at FROM auth_tokens WHERE token_hash = ? AND purpose = ? AND used_at IS NULL AND expires_at > ? FOR UPDATE",
@@ -173,6 +171,8 @@ public class EmailChangeService {
         }
         jdbc.update("DELETE FROM pending_signups WHERE email = ?", email); // 이메일 하나에 계정 하나 (D-061)
         jdbc.update("UPDATE users SET email = ?, updated_at = ? WHERE user_id = ?", email, now, userId);
+        audit.userWithChange(userId, AuditEvent.EMAIL_CHANGED, http, Map.of());
+        deviceSessions.endAll(userId, http); // 맨 뒤 — 지운 세션(Redis)은 롤백되지 않는다. 커밋이 실패하면 로그아웃만 된 채로 둔다
         return userId;
     }
 
