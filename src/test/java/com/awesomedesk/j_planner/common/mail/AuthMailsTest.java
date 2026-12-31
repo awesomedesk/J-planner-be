@@ -43,7 +43,7 @@ class AuthMailsTest {
     static List<Copy> copies() {
         return List.of(
             new Copy("signupVerification", name -> AuthMails.signupVerification(TO, name, LINK), "이메일을 인증해 주세요", List.of(
-                "아래 링크를 누르면 가입이 끝나요.",
+                "아래 링크를 열고 [인증 끝내기]를 누르면 가입이 완료돼요.",
                 LINK,
                 "링크는 가입을 신청한 때부터 24시간 동안 한 번만 쓸 수 있어요.",
                 "가입한 적이 없다면 이 메일을 무시해 주세요. 인증하지 않으면 계정이 만들어지지 않아요.")),
@@ -62,7 +62,7 @@ class AuthMailsTest {
                 "이제 구글 계정으로는 로그인할 수 없어요. 이메일과 비밀번호로 로그인해 주세요.",
                 "직접 해제하지 않았다면 비밀번호를 바꿔 주세요.")),
             new Copy("emailChange", name -> AuthMails.emailChange(TO, name, LINK), "새 이메일을 인증해 주세요", List.of(
-                "아래 링크를 누르면 로그인 이메일이 이 주소로 바뀌어요.",
+                "아래 링크를 열고 [이메일 변경 인증하기]를 누르면 로그인 이메일이 이 주소로 바뀌어요. 모든 기기에서 로그아웃되니 새 이메일로 다시 로그인해 주세요.",
                 LINK,
                 "링크는 24시간 동안 한 번만 쓸 수 있어요.",
                 "요청한 적이 없다면 이 메일을 무시해 주세요. 인증하지 않으면 이메일은 바뀌지 않아요.")),
