@@ -19,8 +19,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 class AccountDeletionLockOrderTest {
 
     @Test
-    @DisplayName("설정 저장과 같게 설정 행을 맨 먼저 잠그고, 지우는 순서는 그대로 사이드바 → 설정 → … → 회원")
-    void settingsFirst() {
+    @DisplayName("새로 추가하는 요청과 같게 회원 행을 맨 먼저, 설정 저장과 같게 그다음 설정 행을 잠그고, 지우는 순서는 그대로 사이드바 → 설정 → … → 회원")
+    void memberThenSettings() {
         List<String> sql = new ArrayList<>();
         JdbcTemplate jdbc = mock(JdbcTemplate.class, call -> {
             sql.add(call.getArgument(0));
@@ -31,7 +31,8 @@ class AccountDeletionLockOrderTest {
         new AccountDeletionService(jdbc, mock(Reauthentication.class), mock(DeviceSessions.class), mock(AuditLogger.class), mock(AuthMailer.class),
             new TransactionTemplate(mock(PlatformTransactionManager.class))).deleteRows(7);
 
-        assertThat(sql.getFirst()).contains("FROM user_settings").endsWith("FOR UPDATE");
+        assertThat(sql.get(0)).contains("FROM users").endsWith("FOR UPDATE");
+        assertThat(sql.get(1)).contains("FROM user_settings").endsWith("FOR UPDATE");
         assertThat(sql).containsSubsequence("DELETE FROM sidebar_items WHERE user_id = ?", "DELETE FROM user_settings WHERE user_id = ?",
             "DELETE FROM users WHERE user_id = ?");
     }
