@@ -9,6 +9,7 @@ public record SettingsResponse(
     TimeFormat timeFormat,
     int slotMinutes,
     boolean showWeekNumbers,
+    boolean showSmallTodoCheckboxes,
     boolean darkMode,
     ColorTheme colorTheme,
     boolean sidebarOpen,
@@ -20,13 +21,13 @@ public record SettingsResponse(
 
     static SettingsResponse of(UserSettings s, List<SidebarItem> items) {
         return new SettingsResponse(s.getWeekStartDay(), s.getStartView(), s.getTimeFormat(),
-            s.getSlotMinutes(), s.isShowWeekNumbers(), s.isDarkMode(), s.getColorTheme(), s.isSidebarOpen(), items);
+            s.getSlotMinutes(), s.isShowWeekNumbers(), s.isShowSmallTodoCheckboxes(), s.isDarkMode(), s.getColorTheme(), s.isSidebarOpen(), items);
     }
 
     /** PATCH 합치기용: 현재 값을 요청 모양으로 */
     SettingsRequest toRequest() {
         return new SettingsRequest(weekStartDay, startView, timeFormat, slotMinutes,
-            showWeekNumbers, darkMode, colorTheme, sidebarOpen,
+            showWeekNumbers, showSmallTodoCheckboxes, darkMode, colorTheme, sidebarOpen,
             sidebarItems.stream().map(i -> new SettingsRequest.SidebarItem(i.type(), i.visible())).toList());
     }
 }

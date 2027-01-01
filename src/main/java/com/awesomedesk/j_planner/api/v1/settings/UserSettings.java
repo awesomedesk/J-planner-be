@@ -52,6 +52,11 @@ public class UserSettings {
     @Convert(converter = BooleanToStringConverter.class)
     private boolean showWeekNumbers;
 
+    /** 시간표의 작은 칸에도 Todo 체크칸 표시 (D-154, 기본 표시). 어떤 칸이 작은지는 FE가 정한다 */
+    @Column(name = "show_small_todo_checkboxes", nullable = false, length = 1)
+    @Convert(converter = BooleanToStringConverter.class)
+    private boolean showSmallTodoCheckboxes;
+
     @Column(name = "dark_mode", nullable = false, length = 1)
     @Convert(converter = BooleanToStringConverter.class)
     private boolean darkMode;
@@ -75,6 +80,7 @@ public class UserSettings {
         this.timeFormat = r.timeFormat();
         this.slotMinutes = r.slotMinutes();
         this.showWeekNumbers = r.showWeekNumbers();
+        this.showSmallTodoCheckboxes = r.showSmallTodoCheckboxes();
         this.darkMode = r.darkMode();
         this.colorTheme = r.colorTheme();
         this.sidebarOpen = r.sidebarOpen();
