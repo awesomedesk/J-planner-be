@@ -6,6 +6,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.awesomedesk.j_planner.ops.LogoutAll;
 import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
+import java.util.Set;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
@@ -24,16 +25,17 @@ class LogoutAllAcceptanceTest extends BrowserAcceptanceTest {
         Browser kim = loggedIn("kim@test.local", PW, "198.51.100.71");
         Browser lee = loggedIn("lee@test.local", PW, "198.51.100.72");
         browser("198.51.100.73").withCsrf().login("park@test.local", "wrong-password-000").andExpect(status().isUnauthorized());
-        int limits = redis.keys("jp:rl:*").size();
-        assertThat(limits).isPositive();
         LogoutAll command = new LogoutAll(redis, "test:6379/1", new PrintStream(new ByteArrayOutputStream()));
 
         assertThat(command.run("test:6379/0")).isEqualTo(2);
         kim.get(ME).andExpect(status().isOk());
 
+        // 명령 바로 앞에서 본다 — 위의 조회도 요청 제한 키를 만든다
+        Set<String> limits = redis.keys("jp:rl:*");
+        assertThat(limits).anyMatch(key -> key.startsWith("jp:rl:login-fail:"));
         assertThat(command.run("test:6379/1")).isZero();
         assertThat(redis.keys("jp:session:*")).isEmpty();
-        assertThat(redis.keys("jp:rl:*")).hasSize(limits);
+        assertThat(redis.keys("jp:rl:*")).isEqualTo(limits);
         kim.get(ME).andExpect(status().isUnauthorized());
         lee.get(ME).andExpect(status().isUnauthorized());
         loggedIn("kim@test.local", PW, "198.51.100.74").get(ME).andExpect(status().isOk());
