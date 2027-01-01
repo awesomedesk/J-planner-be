@@ -12,6 +12,7 @@ import java.time.Clock;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
+import java.util.function.BooleanSupplier;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -181,9 +182,20 @@ public class DormantAccounts {
      * 비밀번호 확인과 이 기록 사이에 회원이 지워졌으면(휴면 4년 삭제) 아무것도 하지 않고 {@code exists=false} — 부르는 쪽은 세션을 만들지 말고 로그인 실패로 (PO #7 2차 2번).
      */
     public LoginRecord recordLogin(long userId, HttpServletRequest http) {
+        return recordLogin(userId, http, () -> true, () -> { });
+    }
+
+    /**
+     * 위와 같고, 회원 행을 잠근 채 두 가지를 더 한다 (#333). 비밀번호 변경·재설정·이메일 변경·탈퇴도 같은 행을 잠그고 기기를 로그아웃하므로,
+     * 그쪽이 먼저면 {@code stillValid}가 알아채고, 이쪽이 먼저면 {@code startSession}이 저장한 세션을 그쪽이 찾아 끝낸다.
+     *
+     * @param stillValid   잠근 뒤 다시 본 로그인 조건. false면 아무것도 하지 않고 {@code exists=false}
+     * @param startSession 기록한 뒤 세션을 만들어 저장하는 일
+     */
+    public LoginRecord recordLogin(long userId, HttpServletRequest http, BooleanSupplier stillValid, Runnable startSession) {
         LocalDateTime now = LocalDateTime.now(clock).withNano(0);
         LoginRecord record = transaction.execute(status -> {
-            if (jdbc.queryForList("SELECT user_id FROM users WHERE user_id = ? FOR UPDATE", Long.class, userId).isEmpty()) {
+            if (jdbc.queryForList("SELECT user_id FROM users WHERE user_id = ? FOR UPDATE", Long.class, userId).isEmpty() || !stillValid.getAsBoolean()) {
                 return LoginRecord.GONE;
             }
             MemberEmails.Contact profile = jdbc.query("SELECT email, name FROM dormant_profiles WHERE user_id = ?",
@@ -197,6 +209,7 @@ public class DormantAccounts {
                     profile.email(), profile.name(), now, userId);
             }
             jdbc.update("UPDATE users SET last_login_at = ?, dormant_notice_sent_at = NULL WHERE user_id = ?", now, userId);
+            startSession.run();
             return new LoginRecord(true, profile);
         });
         if (record.restoredProfile() != null) {
@@ -213,7 +226,7 @@ public class DormantAccounts {
     /**
      * 로그인 기록 결과.
      *
-     * @param exists          회원이 아직 있음 (false면 세션을 만들지 않는다)
+     * @param exists          회원이 아직 있고 로그인 조건도 그대로임 (false면 세션을 만들지 않는다)
      * @param restoredProfile 이번에 휴면에서 돌려놓은 이메일·이름 (복원 안 했으면 null)
      */
     public record LoginRecord(boolean exists, MemberEmails.Contact restoredProfile) {

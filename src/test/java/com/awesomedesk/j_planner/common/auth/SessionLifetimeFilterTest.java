@@ -20,6 +20,7 @@ import java.util.stream.Collectors;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.springframework.aop.aspectj.annotation.AspectJProxyFactory;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -42,9 +43,17 @@ class SessionLifetimeFilterTest {
 
     private final Map<String, org.springframework.session.Session> store = new ConcurrentHashMap<>();
     private final TestClock clock = new TestClock(Instant.now(), ZoneId.of("Asia/Seoul"));
-    private final IndexedMapRepository repository = new IndexedMapRepository(store);
+    private final CreatedSession createdSession = new CreatedSession();
+    private final IndexedMapRepository repository = repository();
     private final DeviceSessions devices = new DeviceSessions(repository, new ClientIp(List.of()),
-        new HttpSessionSecurityContextRepository(), clock);
+        new HttpSessionSecurityContextRepository(), clock, createdSession);
+
+    private IndexedMapRepository repository() {
+        AspectJProxyFactory factory = new AspectJProxyFactory(new IndexedMapRepository(store));
+        factory.setProxyTargetClass(true);
+        factory.addAspect(createdSession);
+        return factory.getProxy();
+    }
 
     @AfterEach
     void clear() {

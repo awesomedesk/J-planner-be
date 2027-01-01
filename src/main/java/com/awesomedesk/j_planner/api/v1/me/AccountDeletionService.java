@@ -18,7 +18,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 /**
  * 탈퇴 {@code DELETE /me} (US-37 AC2, D-060: 즉시 삭제, 07 11-2: soft delete 없음·CASCADE 없음).
  * 재인증 5분(403) → 감사 기록 ACCOUNT_DELETED(회원 행을 지우기 전에, user_id만) → 모든 기기 로그아웃
- * → 작성 데이터·로그인 정보·회원 행 삭제(한 트랜잭션, FK 순서) → 탈퇴 완료 메일 → 204.
+ * → 작성 데이터·로그인 정보·회원 행 삭제(한 트랜잭션, FK 순서)와 그 사이 로그인한 기기 로그아웃 → 탈퇴 완료 메일 → 204.
  * 남는 것: audit_logs(user_id 숫자만, 1년 보관). 백업에서 지워지는 주기는 처리방침(US-39·44).
  */
 @Slf4j
@@ -44,7 +44,11 @@ public class AccountDeletionService {
         Map<String, Object> member = jdbc.queryForMap("SELECT email, name FROM users WHERE user_id = ?", userId);
         audit.user(userId, AuditEvent.ACCOUNT_DELETED, http, Map.of());
         deviceSessions.endAll(userId, http);
-        deleteRows(userId);
+        transaction.executeWithoutResult(status -> {
+            deleteRows(userId);
+            // 위 로그아웃과 회원 행 잠금 사이에 로그인한 기기 — 잠근 뒤로는 로그인이 기다렸다가 401이 된다 (#333)
+            deviceSessions.endAll(userId);
+        });
         String email = (String) member.get("email");
         if (email != null) {
             try {

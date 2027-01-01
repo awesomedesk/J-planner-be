@@ -42,14 +42,19 @@ public class DeviceSessions {
     private final ClientIp clientIp;
     private final SecurityContextRepository securityContextRepository;
     private final Clock clock;
+    private final CreatedSession createdSession;
 
-    /** 로그인: 새 세션을 만들고 회원을 넣는다 */
+    /**
+     * 로그인: 새 세션을 만들고 회원을 넣어 <b>바로 저장한다</b>. 요청이 끝날 때 저장하면 그 사이 비밀번호 변경·탈퇴의 '모든 기기 로그아웃'이
+     * 이 세션을 찾지 못해 로그인된 채 남는다 (#333). 이메일 로그인은 회원 행을 잠근 채 부른다 (LoginService).
+     */
     public void start(long userId, HttpServletRequest request, HttpServletResponse response) {
         HttpSession old = request.getSession(false);
         if (old != null) {
             old.invalidate();
         }
-        HttpSession session = request.getSession(true);
+        Session created = createdSession.from(() -> request.getSession(true));
+        HttpSession session = request.getSession(false);
         SecurityContext context = SecurityContextHolder.createEmptyContext();
         context.setAuthentication(new AuthUser(userId).toAuthentication());
         SecurityContextHolder.setContext(context);
@@ -61,7 +66,13 @@ public class DeviceSessions {
         session.setAttribute(STATUS_CHECKED_AT, now);
         session.setAttribute(USER_AGENT, request.getHeader("User-Agent"));
         session.setAttribute(IP, clientIp.of(request));
+        save(sessions, created);
         keepNewest(userId, session.getId());
+    }
+
+    @SuppressWarnings("unchecked") // created는 이 저장소가 만든 세션
+    private static <S extends Session> void save(FindByIndexNameSessionRepository<S> sessions, Session created) {
+        sessions.save((S) created);
     }
 
     /** 이 기기 로그아웃 */
