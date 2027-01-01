@@ -49,7 +49,7 @@ public class CategoryService {
 
     @Transactional
     public CategoryResponse create(Long userId, CategoryRequest request) {
-        memberLock.holdForInsert(userId);
+        memberLock.holdForWrite(userId);
         if (categoryRepository.existsByUserIdAndName(userId, request.name())) {
             throw duplicated(request.name());
         }
@@ -64,6 +64,7 @@ public class CategoryService {
 
     @Transactional
     public CategoryResponse update(Long userId, Long id, JsonNode patch) {
+        memberLock.holdForWrite(userId);
         Category category = find(userId, id);
         CategoryRequest merged = requestValidator.validate(
             jsonMergePatch.apply(new CategoryRequest(category.getName(), category.getColor()), patch, CategoryRequest.class));
@@ -87,6 +88,7 @@ public class CategoryService {
 
     @Transactional
     public void delete(Long userId, Long id) {
+        memberLock.holdForWrite(userId);
         Category category = find(userId, id);
         if (category.isDefault()) {
             throw new ApiException(ErrorCode.DEFAULT_CATEGORY_LOCKED, "'미지정' 카테고리는 삭제할 수 없습니다.");
@@ -99,6 +101,7 @@ public class CategoryService {
 
     @Transactional
     public CategoryResponse move(Long userId, Long id, Long afterId) {
+        memberLock.holdForWrite(userId);
         Category category = find(userId, id);
         if (category.isDefault()) {
             throw new ApiException(ErrorCode.DEFAULT_CATEGORY_LOCKED, "'미지정' 카테고리는 순서를 바꿀 수 없습니다. 항상 맨 위입니다.");

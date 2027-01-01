@@ -43,7 +43,7 @@ public class DdayService {
 
     @Transactional
     public DdayResponse create(Long userId, DdayRequest r) {
-        memberLock.holdForInsert(userId);
+        memberLock.holdForWrite(userId);
         CountType type = r.countType() == null ? CountType.COUNTDOWN : r.countType();
         DdayRequest.Display display = DdayDisplayRules.fill(type, r.display());
         DdayDisplayRules.check(type, display);
@@ -54,6 +54,7 @@ public class DdayService {
 
     @Transactional
     public DdayResponse update(Long userId, Long id, JsonNode patch) {
+        memberLock.holdForWrite(userId);
         Dday dday = find(userId, id);
         LocalDate today = today();
         DdayRequest merged = requestValidator.validate(
@@ -73,12 +74,14 @@ public class DdayService {
 
     @Transactional
     public void delete(Long userId, Long id) {
+        memberLock.holdForWrite(userId);
         ddayRepository.delete(find(userId, id));
     }
 
     /** 순서 이동 (D-030). afterId 바로 뒤로 옮기고 0부터 다시 매긴다 */
     @Transactional
     public DdayResponse move(Long userId, Long id, Long afterId) {
+        memberLock.holdForWrite(userId);
         Dday dday = find(userId, id);
         Positions.reorder(ddayRepository.findAllOrdered(userId), dday, afterId, 0);
         ddayRepository.flush();

@@ -73,7 +73,7 @@ public class TodoService {
 
     @Transactional
     public TodoResponse create(Long userId, TodoRequest request) {
-        memberLock.holdForInsert(userId);
+        memberLock.holdForWrite(userId);
         int sortOrder = todoRepository.findMaxSortOrder(userId) + 1;
         Todo saved = todoRepository.save(new Todo(userId, toValues(userId, request, true, true), sortOrder));
         return TodoResponse.of(saved, today());
@@ -81,6 +81,7 @@ public class TodoService {
 
     @Transactional
     public TodoResponse update(Long userId, Long id, JsonNode patch) {
+        memberLock.holdForWrite(userId);
         Todo todo = find(userId, id);
         LocalDate today = today();
         TodoRequest merged = requestValidator.validate(
@@ -103,12 +104,14 @@ public class TodoService {
 
     @Transactional
     public void delete(Long userId, Long id) {
+        memberLock.holdForWrite(userId);
         todoRepository.delete(find(userId, id));
     }
 
     /** 순서 이동 (D-030). 내 전체 Todo 순서에서 afterId 바로 뒤로 옮기고 0부터 다시 매긴다 (남의 afterId는 400) */
     @Transactional
     public TodoResponse move(Long userId, Long id, Long afterId) {
+        memberLock.holdForWrite(userId);
         Todo todo = find(userId, id);
         Positions.reorder(todoRepository.findAllOrdered(userId), todo, afterId, 0);
         todoRepository.flush();

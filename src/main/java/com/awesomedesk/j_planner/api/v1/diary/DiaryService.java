@@ -35,7 +35,7 @@ public class DiaryService {
     /** 쓰기·덮어쓰기 */
     @Transactional
     public Written write(Long userId, LocalDate date, DiaryRequest request) {
-        memberLock.holdForInsert(userId);
+        memberLock.holdForWrite(userId);
         Optional<Diary> existing = diaryRepository.findByUserIdAndDate(userId, date);
         if (existing.isPresent()) {
             Diary diary = existing.get();
@@ -49,6 +49,7 @@ public class DiaryService {
 
     @Transactional
     public void delete(Long userId, LocalDate date) {
+        memberLock.holdForWrite(userId);
         diaryRepository.delete(find(userId, date));
     }
 

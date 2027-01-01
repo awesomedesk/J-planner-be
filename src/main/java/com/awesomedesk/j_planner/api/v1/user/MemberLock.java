@@ -27,13 +27,13 @@ public class MemberLock {
     }
 
     /**
-     * 회원 데이터를 새로 추가하기 전에, 트랜잭션의 <b>맨 처음</b>에 부른다 (#333). 회원 행을 공유로 잠근다 — 추가끼리는 기다리지 않는다.
+     * 회원의 작성 데이터를 추가·수정·삭제·이동하기 전에, 트랜잭션의 <b>맨 처음</b>에 부른다 (#333). 회원 행을 공유로 잠근다 — 쓰는 요청끼리는 기다리지 않는다.
      * 탈퇴(AccountDeletionService.deleteRows)도 회원 행부터 잠그므로 늦은 쪽이 아무것도 잡지 않은 채 여기서 기다린다.
-     * 부르지 않으면 외래 키 검사가 카테고리·회원 행을 나중에 잠가 탈퇴와 서로 기다린다(교착, 500).
+     * 부르지 않으면 외래 키 검사나 여러 행 수정이 탈퇴와 다른 순서로 잠가 서로 기다리거나(교착, 500), 이미 지운 행을 고치려다 500이 된다.
      *
      * @throws ApiException 로그인 확인을 지난 사이 탈퇴해 회원이 없으면 401 UNAUTHENTICATED
      */
-    public void holdForInsert(long userId) {
+    public void holdForWrite(long userId) {
         if (jdbc.queryForList("SELECT user_id FROM users WHERE user_id = ? FOR SHARE", Long.class, userId).isEmpty()) {
             throw new ApiException(ErrorCode.UNAUTHENTICATED);
         }

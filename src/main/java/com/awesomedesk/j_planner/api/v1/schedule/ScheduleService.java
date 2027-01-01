@@ -52,13 +52,14 @@ public class ScheduleService {
 
     @Transactional
     public ScheduleResponse create(Long userId, ScheduleRequest request) {
-        memberLock.holdForInsert(userId);
+        memberLock.holdForWrite(userId);
         Schedule saved = scheduleRepository.save(new Schedule(userId, toValues(userId, request)));
         return ScheduleResponse.of(saved);
     }
 
     @Transactional
     public ScheduleResponse update(Long userId, Long id, JsonNode patch) {
+        memberLock.holdForWrite(userId);
         Schedule schedule = find(userId, id);
         ScheduleRequest merged = requestValidator.validate(
             jsonMergePatch.apply(ScheduleResponse.of(schedule).toRequest(), patch, ScheduleRequest.class));
@@ -69,6 +70,7 @@ public class ScheduleService {
 
     @Transactional
     public void delete(Long userId, Long id) {
+        memberLock.holdForWrite(userId);
         Schedule schedule = find(userId, id);
         scheduleRepository.delete(schedule);
     }

@@ -35,13 +35,14 @@ public class MemoService {
 
     @Transactional
     public MemoResponse create(Long userId, MemoRequest r) {
-        memberLock.holdForInsert(userId);
+        memberLock.holdForWrite(userId);
         Memo saved = memoRepository.saveAndFlush(new Memo(userId, MemoRules.normalize(r.title(), r.content())));
         return MemoResponse.of(saved);
     }
 
     @Transactional
     public MemoResponse update(Long userId, Long id, JsonNode patch) {
+        memberLock.holdForWrite(userId);
         Memo memo = find(userId, id);
         MemoRequest merged = requestValidator.validate(
             jsonMergePatch.apply(MemoResponse.of(memo).toRequest(), patch, MemoRequest.class));
@@ -52,6 +53,7 @@ public class MemoService {
 
     @Transactional
     public void delete(Long userId, Long id) {
+        memberLock.holdForWrite(userId);
         memoRepository.delete(find(userId, id));
     }
 
