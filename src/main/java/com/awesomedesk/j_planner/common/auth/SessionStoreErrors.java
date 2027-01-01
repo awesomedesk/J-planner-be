@@ -3,6 +3,7 @@ package com.awesomedesk.j_planner.common.auth;
 import com.awesomedesk.j_planner.common.log.ErrorSummary;
 import org.aspectj.lang.annotation.AfterThrowing;
 import org.aspectj.lang.annotation.Aspect;
+import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
 
 /**
@@ -13,7 +14,11 @@ import org.springframework.stereotype.Component;
  */
 @Aspect
 @Component
+@Order(SessionStoreErrors.ORDER)
 public class SessionStoreErrors {
+
+    /** 저장소에 거는 것 가운데 가장 바깥 — {@link EndedSessions}에서 난 오류도 거친다 */
+    static final int ORDER = 0;
 
     @AfterThrowing(pointcut = "execution(* org.springframework.session.SessionRepository+.*(..))", throwing = "e")
     public void withoutMessage(RuntimeException e) {

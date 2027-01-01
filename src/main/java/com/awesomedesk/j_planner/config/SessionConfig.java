@@ -1,6 +1,7 @@
 package com.awesomedesk.j_planner.config;
 
 import com.awesomedesk.j_planner.common.auth.DeviceSessions;
+import com.awesomedesk.j_planner.common.auth.EndedSessions;
 import com.awesomedesk.j_planner.common.auth.SessionLifetimeFilter;
 import com.awesomedesk.j_planner.common.auth.SessionPolicyInterceptor;
 import jakarta.servlet.DispatcherType;
@@ -10,6 +11,9 @@ import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.session.config.SessionRepositoryCustomizer;
+import org.springframework.session.data.redis.RedisIndexedSessionRepository;
+import org.springframework.session.data.redis.RedisSessionMapper;
 import org.springframework.session.data.redis.config.ConfigureRedisAction;
 import org.springframework.session.data.redis.config.annotation.web.http.EnableRedisIndexedHttpSession;
 import org.springframework.session.web.http.CookieSerializer;
@@ -23,6 +27,7 @@ import org.springframework.session.web.http.SessionRepositoryFilter;
  *   <li>14일 안 쓰면 만료, 로그인부터 최대 30일(연장 없음, {@code SessionPolicyInterceptor}), 기기 10대({@code DeviceSessions}).
  *       Redis 기록도 로그인부터 30일까지만 ({@code SessionLifetimeFilter}, #333)</li>
  *   <li>쿠키 {@code __Host-JP_SID}: Secure · HttpOnly · SameSite=Lax · Path=/ · Domain 없음 · 30일 (브라우저를 껐다 켜도 유지)</li>
+ *   <li>끝낸 세션은 늦게 끝난 요청이 되살리지 못한다 ({@code EndedSessions}, #333)</li>
  *   <li>Redis CONFIG 명령은 쓰지 않는다(운영 Redis는 막음). 만료 알림이 필요하면 redis.conf에 {@code notify-keyspace-events Egx}</li>
  * </ul>
  */
@@ -60,6 +65,13 @@ public class SessionConfig {
         registration.setOrder(SessionRepositoryFilter.DEFAULT_ORDER + 1);
         registration.setDispatcherTypes(DispatcherType.REQUEST, DispatcherType.ASYNC, DispatcherType.ERROR);
         return registration;
+    }
+
+    /** 만든 시각이 없는 본문 = 이미 끝낸 세션에 늦게 쓴 조각 → 없는 세션 (그대로 읽으면 예외가 나 500이 된다, {@link EndedSessions}) */
+    @Bean
+    public static SessionRepositoryCustomizer<RedisIndexedSessionRepository> endedSessionsAreAbsent() {
+        RedisSessionMapper mapper = new RedisSessionMapper();
+        return sessions -> sessions.setRedisSessionMapper((id, body) -> body.containsKey(EndedSessions.CREATION_TIME) ? mapper.apply(id, body) : null);
     }
 
     @Bean

@@ -6,6 +6,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import com.awesomedesk.j_planner.common.auth.DeviceSessions;
+import com.awesomedesk.j_planner.common.auth.EndedSessions;
 import com.awesomedesk.j_planner.common.auth.SessionStoreErrors;
 import java.io.PrintWriter;
 import java.io.StringWriter;
@@ -46,7 +47,7 @@ class SessionStoreErrorsWiringTest {
             .withBean(JdbcTemplate.class, () -> mock(JdbcTemplate.class))
             .withBean(DeviceSessions.class, () -> mock(DeviceSessions.class))
             .withBean(Clock.class, Clock::systemUTC)
-            .withUserConfiguration(SessionConfig.class, SessionStoreErrors.class)
+            .withUserConfiguration(SessionConfig.class, SessionStoreErrors.class, EndedSessions.class)
             .run(context -> {
                 assertThat(context).hasNotFailed().hasSingleBean(SessionRepositoryFilter.class).hasSingleBean(FindByIndexNameSessionRepository.class);
                 RedisIndexedSessionRepository sessions = context.getBean(RedisIndexedSessionRepository.class);
