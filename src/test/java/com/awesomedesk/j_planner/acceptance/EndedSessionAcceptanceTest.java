@@ -20,14 +20,20 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
@@ -37,6 +43,7 @@ import org.springframework.session.data.redis.RedisIndexedSessionRepository;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.DefaultMockMvcBuilder;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.context.WebApplicationContext;
 
 /**
@@ -72,6 +79,9 @@ class EndedSessionAcceptanceTest extends AcceptanceTest {
     @Autowired
     private DormantAccounts dormancy;
 
+    @Autowired
+    private TransactionTemplate transaction;
+
     /** 다음 응답을 쓰기 직전에 한 번 실행할 일 */
     private final AtomicReference<Step> beforeResponse = new AtomicReference<>();
     private MockMvc web;
@@ -80,12 +90,23 @@ class EndedSessionAcceptanceTest extends AcceptanceTest {
     private Browser other;
     /** 로그아웃시키는 기기 */
     private Browser mine;
+    private String mineId;
+    private LockWaits locks;
+    private final ExecutorService executor = Executors.newSingleThreadExecutor();
 
     @BeforeEach
     void setUpWeb() {
+        locks = new LockWaits(jdbc);
         Filter pause = (request, response, chain) -> chain.doFilter(request, new BeforeWriting((HttpServletResponse) response));
         DefaultMockMvcBuilder builder = MockMvcBuilders.webAppContextSetup(context);
         web = builder.addFilters(sessionFilter, lifetimeFilter.getFilter(), pause).apply(springSecurity()).build();
+    }
+
+    /** 남은 요청이 다음 테스트의 데이터를 바꾸지 않게 끝까지 기다린다 */
+    @AfterEach
+    void waitForRemainingRequests() throws InterruptedException {
+        executor.shutdown();
+        assertThat(executor.awaitTermination(10, TimeUnit.SECONDS)).as("남은 요청이 끝남").isTrue();
     }
 
     @ParameterizedTest(name = "{1} · 로그인 {0}일째")
@@ -149,6 +170,99 @@ class EndedSessionAcceptanceTest extends AcceptanceTest {
         end(Ending.OTHER_DEVICES);
 
         assertThat(keysOf(ended)).isEmpty();
+    }
+
+    // ------------------------------------------------------------------ 새 로그인과 겹침 (이메일 로그인)
+
+    @ParameterizedTest(name = "{0}")
+    @EnumSource(names = {"PASSWORD_CHANGE", "PASSWORD_RESET", "EMAIL_CHANGE", "WITHDRAWAL"})
+    @DisplayName("예전 비밀번호 확인을 지난 로그인이 회원 행을 기다리는 사이 바뀌었으면 로그인은 401, 세션을 만들지 않는다")
+    void loginPassedOldPassword(Ending ending) throws Exception {
+        twoDevices(0);
+        Browser late = new Browser(web, "203.0.113.62").withCsrf();
+        Future<Integer> login = transaction.execute(status -> {
+            jdbc.queryForList("SELECT user_id FROM users WHERE user_id = ? FOR UPDATE", member);
+            locks.tables();
+            Future<Integer> sent = executor.submit(() -> late.login(EMAIL, PW).andReturn().getResponse().getStatus());
+            locks.await(sent, "users");
+            run(() -> end(ending)); // 이 스레드의 트랜잭션에 들어가 잠근 채로 끝낸다
+            return sent;
+        });
+
+        int response = login.get(10, TimeUnit.SECONDS);
+        assertSoftly(softly -> {
+            softly.assertThat(response).as("로그인").isEqualTo(401);
+            softly.assertThat(late.sid).as("로그인 쿠키").isNull();
+        });
+        assertNoLogin(late);
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @EnumSource(names = {"PASSWORD_CHANGE", "PASSWORD_RESET", "EMAIL_CHANGE", "WITHDRAWAL", "OTHER_DEVICES", "ADMIN_DELETES_KEYS"})
+    @DisplayName("로그인이 응답을 쓰기 직전에 끝내면 그 새 로그인도 끝난다")
+    void loginBeforeResponse(Ending ending) throws Exception {
+        twoDevices(0);
+        Browser late = new Browser(web, "203.0.113.62").withCsrf();
+        beforeResponse.set(() -> end(ending));
+        late.login(EMAIL, PW);
+
+        assertThat(beforeResponse.get()).as("응답 직전에 끝냄").isNull();
+        assertNoLogin(late);
+    }
+
+    @Test
+    @DisplayName("탈퇴가 로그인을 모두 끝낸 뒤 회원을 지우기 전에 한 로그인도 남지 않는다")
+    void loginBetweenLogoutAndDeletion() throws Exception {
+        twoDevices(0);
+        Browser late = new Browser(web, "203.0.113.62").withCsrf();
+        Future<Integer> withdrawal = transaction.execute(status -> {
+            jdbc.queryForList("SELECT user_id FROM users WHERE user_id = ? FOR UPDATE", member);
+            locks.tables();
+            Future<Integer> sent = executor.submit(() -> mine.perform(delete(ME)).andReturn().getResponse().getStatus());
+            locks.await(sent, "users");
+            run(() -> late.login(EMAIL, PW).andExpect(status().isOk()));
+            return sent;
+        });
+
+        assertThat(withdrawal.get(10, TimeUnit.SECONDS)).as("탈퇴").isEqualTo(204);
+        assertThat(late.sid).isNotNull();
+        assertNoLogin(late);
+    }
+
+    @Test
+    @DisplayName("비밀번호를 바꾼 뒤 새 비밀번호로 한 로그인은 그대로 쓸 수 있다")
+    void loginWithNewPassword() throws Exception {
+        twoDevices(0);
+        end(Ending.PASSWORD_CHANGE);
+        Browser fresh = new Browser(web, "203.0.113.62").withCsrf();
+        fresh.login(EMAIL, NEW_PW).andExpect(status().isOk());
+
+        clock.advance(Duration.ofMinutes(2));
+        assertThat(statusOf(sessionId(fresh))).isEqualTo(200);
+    }
+
+    /** 그 브라우저가 쿠키를 받았더라도 로그인되지 않고, 이 기기(있으면)만 목록에 남는다 */
+    private void assertNoLogin(Browser browser) throws Exception {
+        Set<String> listed = sessions.findByPrincipalName(String.valueOf(member)).keySet();
+        String id = browser.sid == null ? null : sessionId(browser);
+        List<String> keys = id == null ? List.of() : keysOf(id);
+        int rightAfter = id == null ? 401 : statusOf(id);
+        clock.advance(Duration.ofMinutes(2));
+        int later = id == null ? 401 : statusOf(id);
+        assertSoftly(softly -> {
+            softly.assertThat(listed).as("기기 목록").isSubsetOf(mineId);
+            softly.assertThat(keys).as("Redis에 남은 키").isEmpty();
+            softly.assertThat(rightAfter).as("그 브라우저의 다음 요청").isEqualTo(401);
+            softly.assertThat(later).as("2분 뒤 요청").isEqualTo(401);
+        });
+    }
+
+    private static void run(Step step) {
+        try {
+            step.run();
+        } catch (Exception e) {
+            throw new AssertionError(e);
+        }
     }
 
     // ------------------------------------------------------------------ 로그인을 끝내는 방법
@@ -220,6 +334,7 @@ class EndedSessionAcceptanceTest extends AcceptanceTest {
         other = login("203.0.113.60");
         clock.advance(Duration.ofDays(days));
         mine = login("203.0.113.61");
+        mineId = sessionId(mine);
         mine.postJson(ME + "/reauth", "{\"password\":\"" + PW + "\"}").andExpect(status().isNoContent());
     }
 
