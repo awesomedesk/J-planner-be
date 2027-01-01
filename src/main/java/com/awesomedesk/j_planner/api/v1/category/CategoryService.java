@@ -1,5 +1,6 @@
 package com.awesomedesk.j_planner.api.v1.category;
 
+import com.awesomedesk.j_planner.api.v1.user.MemberLock;
 import com.awesomedesk.j_planner.common.api.JsonMergePatch;
 import com.awesomedesk.j_planner.common.api.Positions;
 import com.awesomedesk.j_planner.common.api.RequestValidator;
@@ -29,6 +30,7 @@ public class CategoryService {
     private final CategoryRepository categoryRepository;
     private final JsonMergePatch jsonMergePatch;
     private final RequestValidator requestValidator;
+    private final MemberLock memberLock;
 
     public List<CategoryResponse> list(Long userId) {
         Map<Long, Long> scheduleCounts = toMap(categoryRepository.countSchedulesByCategory(userId));
@@ -47,6 +49,7 @@ public class CategoryService {
 
     @Transactional
     public CategoryResponse create(Long userId, CategoryRequest request) {
+        memberLock.holdForInsert(userId);
         if (categoryRepository.existsByUserIdAndName(userId, request.name())) {
             throw duplicated(request.name());
         }

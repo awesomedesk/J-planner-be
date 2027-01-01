@@ -1,5 +1,6 @@
 package com.awesomedesk.j_planner.api.v1.dday;
 
+import com.awesomedesk.j_planner.api.v1.user.MemberLock;
 import com.awesomedesk.j_planner.common.api.DateRanges;
 import com.awesomedesk.j_planner.common.api.JsonMergePatch;
 import com.awesomedesk.j_planner.common.api.Positions;
@@ -28,6 +29,7 @@ public class DdayService {
     private final DdayRepository ddayRepository;
     private final JsonMergePatch jsonMergePatch;
     private final RequestValidator requestValidator;
+    private final MemberLock memberLock;
     private final Clock clock;
 
     public List<DdayResponse> list(Long userId) {
@@ -41,6 +43,7 @@ public class DdayService {
 
     @Transactional
     public DdayResponse create(Long userId, DdayRequest r) {
+        memberLock.holdForInsert(userId);
         CountType type = r.countType() == null ? CountType.COUNTDOWN : r.countType();
         DdayRequest.Display display = DdayDisplayRules.fill(type, r.display());
         DdayDisplayRules.check(type, display);

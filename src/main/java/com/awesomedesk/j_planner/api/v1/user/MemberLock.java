@@ -1,5 +1,7 @@
 package com.awesomedesk.j_planner.api.v1.user;
 
+import com.awesomedesk.j_planner.common.error.ApiException;
+import com.awesomedesk.j_planner.common.error.ErrorCode;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
@@ -22,6 +24,19 @@ public class MemberLock {
         List<Map<String, Object>> found = jdbc.queryForList("SELECT suspended_at, updated_at FROM users WHERE user_id = ? FOR UPDATE", userId);
         return found.isEmpty() ? null
             : new State(found.getFirst().get("suspended_at") != null, (LocalDateTime) found.getFirst().get("updated_at"));
+    }
+
+    /**
+     * 회원 데이터를 새로 추가하기 전에, 트랜잭션의 <b>맨 처음</b>에 부른다 (#333). 회원 행을 공유로 잠근다 — 추가끼리는 기다리지 않는다.
+     * 탈퇴(AccountDeletionService.deleteRows)도 회원 행부터 잠그므로 늦은 쪽이 아무것도 잡지 않은 채 여기서 기다린다.
+     * 부르지 않으면 외래 키 검사가 카테고리·회원 행을 나중에 잠가 탈퇴와 서로 기다린다(교착, 500).
+     *
+     * @throws ApiException 로그인 확인을 지난 사이 탈퇴해 회원이 없으면 401 UNAUTHENTICATED
+     */
+    public void holdForInsert(long userId) {
+        if (jdbc.queryForList("SELECT user_id FROM users WHERE user_id = ? FOR SHARE", Long.class, userId).isEmpty()) {
+            throw new ApiException(ErrorCode.UNAUTHENTICATED);
+        }
     }
 
     /** @param updatedAt 이름·이메일 변경, 휴면 복원, 어드민의 정지·해제(07 11-6) 때 바뀐다 */

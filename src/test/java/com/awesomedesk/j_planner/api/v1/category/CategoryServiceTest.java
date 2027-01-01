@@ -6,6 +6,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import com.awesomedesk.j_planner.api.v1.user.MemberLock;
 import com.awesomedesk.j_planner.common.api.JsonMergePatch;
 import com.awesomedesk.j_planner.common.api.RequestValidator;
 import com.awesomedesk.j_planner.common.error.ApiException;
@@ -19,7 +20,8 @@ class CategoryServiceTest {
 
     private static final Long USER = 1L;
     private final CategoryRepository repository = mock(CategoryRepository.class);
-    private final CategoryService service = new CategoryService(repository, mock(JsonMergePatch.class), mock(RequestValidator.class));
+    private final CategoryService service = new CategoryService(repository, mock(JsonMergePatch.class), mock(RequestValidator.class),
+        mock(MemberLock.class));
 
     @Test
     @DisplayName("검사 땐 없었는데 저장할 때 같은 이름이 있으면(유니크 키 uk_categories_active_name) → 409 CATEGORY_NAME_DUPLICATED")

@@ -58,7 +58,9 @@ public class AccountDeletionService {
     /** 회원의 작성 데이터·로그인 정보·회원 행을 지운다 (한 트랜잭션, FK 순서). 탈퇴와 휴면 4년 뒤 삭제(US-38)가 같이 쓴다 — 새 회원별 테이블은 BY_USER에 */
     public void deleteRows(long userId) {
         transaction.executeWithoutResult(status -> {
-            // 설정 저장(SettingsService.update)과 같이 설정 행부터 잠근다 — 사이드바부터 지우면 겹친 저장과 서로 기다려 한쪽이 취소된다 (#333)
+            // 새로 추가하는 요청(MemberLock.holdForInsert)과 같이 회원 행부터 잠근다 — 끝에서 잠그면 외래 키로 그 행을 잡은 추가와 서로 기다린다 (#333)
+            jdbc.queryForList("SELECT user_id FROM users WHERE user_id = ? FOR UPDATE", Long.class, userId);
+            // 그다음은 설정 저장(SettingsService.update)과 같이 사이드바보다 설정 행을 먼저 — 사이드바부터 지우면 겹친 저장과 서로 기다려 한쪽이 취소된다 (#333)
             jdbc.queryForList("SELECT user_id FROM user_settings WHERE user_id = ? FOR UPDATE", Long.class, userId);
             jdbc.update("DELETE FROM calendar_details WHERE calendar_id IN (SELECT calendar_id FROM calendars WHERE user_id = ?)", userId);
             for (String table : BY_USER) {

@@ -1,5 +1,6 @@
 package com.awesomedesk.j_planner.api.v1.diary;
 
+import com.awesomedesk.j_planner.api.v1.user.MemberLock;
 import com.awesomedesk.j_planner.common.api.DateRanges;
 import com.awesomedesk.j_planner.common.error.ApiException;
 import java.time.LocalDate;
@@ -19,6 +20,7 @@ import org.springframework.transaction.annotation.Transactional;
 public class DiaryService {
 
     private final DiaryRepository diaryRepository;
+    private final MemberLock memberLock;
 
     /** 기간 안의 일기 (월간 펜 아이콘), 날짜 순 */
     public List<DiaryResponse> list(Long userId, LocalDate from, LocalDate to) {
@@ -33,6 +35,7 @@ public class DiaryService {
     /** 쓰기·덮어쓰기 */
     @Transactional
     public Written write(Long userId, LocalDate date, DiaryRequest request) {
+        memberLock.holdForInsert(userId);
         Optional<Diary> existing = diaryRepository.findByUserIdAndDate(userId, date);
         if (existing.isPresent()) {
             Diary diary = existing.get();

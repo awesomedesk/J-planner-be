@@ -2,6 +2,7 @@ package com.awesomedesk.j_planner.api.v1.todo;
 
 import com.awesomedesk.j_planner.api.v1.category.CategoryRepository;
 import com.awesomedesk.j_planner.api.v1.settings.SettingsService;
+import com.awesomedesk.j_planner.api.v1.user.MemberLock;
 import com.awesomedesk.j_planner.common.api.DateRanges;
 import com.awesomedesk.j_planner.common.api.JsonMergePatch;
 import com.awesomedesk.j_planner.common.api.Positions;
@@ -35,6 +36,7 @@ public class TodoService {
     private final JsonMergePatch jsonMergePatch;
     private final RequestValidator requestValidator;
     private final SettingsService settingsService;
+    private final MemberLock memberLock;
     private final Clock clock;
 
     // ------------------------------------------------------------------ 조회
@@ -71,6 +73,7 @@ public class TodoService {
 
     @Transactional
     public TodoResponse create(Long userId, TodoRequest request) {
+        memberLock.holdForInsert(userId);
         int sortOrder = todoRepository.findMaxSortOrder(userId) + 1;
         Todo saved = todoRepository.save(new Todo(userId, toValues(userId, request, true, true), sortOrder));
         return TodoResponse.of(saved, today());

@@ -1,5 +1,6 @@
 package com.awesomedesk.j_planner.api.v1.memo;
 
+import com.awesomedesk.j_planner.api.v1.user.MemberLock;
 import com.awesomedesk.j_planner.common.api.JsonMergePatch;
 import com.awesomedesk.j_planner.common.api.RequestValidator;
 import com.awesomedesk.j_planner.common.error.ApiException;
@@ -22,6 +23,7 @@ public class MemoService {
     private final MemoRepository memoRepository;
     private final JsonMergePatch jsonMergePatch;
     private final RequestValidator requestValidator;
+    private final MemberLock memberLock;
 
     public List<MemoResponse> list(Long userId) {
         return memoRepository.findAllByUserIdOrderByUpdatedAtDescIdDesc(userId).stream().map(MemoResponse::of).toList();
@@ -33,6 +35,7 @@ public class MemoService {
 
     @Transactional
     public MemoResponse create(Long userId, MemoRequest r) {
+        memberLock.holdForInsert(userId);
         Memo saved = memoRepository.saveAndFlush(new Memo(userId, MemoRules.normalize(r.title(), r.content())));
         return MemoResponse.of(saved);
     }

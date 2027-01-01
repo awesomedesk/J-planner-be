@@ -1,6 +1,7 @@
 package com.awesomedesk.j_planner.api.v1.schedule;
 
 import com.awesomedesk.j_planner.api.v1.category.CategoryRepository;
+import com.awesomedesk.j_planner.api.v1.user.MemberLock;
 import com.awesomedesk.j_planner.common.api.DateRanges;
 import com.awesomedesk.j_planner.common.api.JsonMergePatch;
 import com.awesomedesk.j_planner.common.api.RequestValidator;
@@ -33,6 +34,7 @@ public class ScheduleService {
     private final CategoryRepository categoryRepository;
     private final JsonMergePatch jsonMergePatch;
     private final RequestValidator requestValidator;
+    private final MemberLock memberLock;
 
     public List<ScheduleResponse> list(Long userId, LocalDate from, LocalDate to, List<Long> categoryIds) {
         DateRanges.check(from, to);
@@ -50,6 +52,7 @@ public class ScheduleService {
 
     @Transactional
     public ScheduleResponse create(Long userId, ScheduleRequest request) {
+        memberLock.holdForInsert(userId);
         Schedule saved = scheduleRepository.save(new Schedule(userId, toValues(userId, request)));
         return ScheduleResponse.of(saved);
     }
