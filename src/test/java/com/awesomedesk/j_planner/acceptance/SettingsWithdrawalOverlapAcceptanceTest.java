@@ -15,25 +15,21 @@ import com.awesomedesk.j_planner.common.auth.SessionLifetimeFilter;
 import com.jayway.jsonpath.JsonPath;
 import jakarta.servlet.Filter;
 import java.nio.charset.StandardCharsets;
-import java.sql.SQLException;
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.Base64;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
-import java.util.TreeSet;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
-import java.util.function.Predicate;
 import java.util.function.Supplier;
 import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -43,8 +39,6 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
-import org.springframework.core.NestedExceptionUtils;
-import org.springframework.dao.DataAccessException;
 import org.springframework.http.MediaType;
 import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.test.web.servlet.MockMvc;
@@ -58,12 +52,12 @@ import tools.jackson.databind.json.JsonMapper;
 /**
  * 설정 저장(PATCH /settings)과 탈퇴(DELETE /me)가 겹쳐도 탈퇴가 끝나고 회원의 설정이 남지 않는다 — 실제 MySQL (US-26·37, #333).
  * <p>
- * 저장과 탈퇴·휴면 4년 삭제는 모두 사이드바보다 user_settings를 먼저 잠그고, 새로 추가하는 요청과 탈퇴는 모두 회원 행부터 잠근다 —
+ * 저장과 탈퇴·휴면 4년 삭제는 모두 사이드바보다 user_settings를 먼저 잠그고, 작성 데이터를 쓰는 요청과 탈퇴는 모두 회원 행부터 잠근다 —
  * 늦은 쪽이 거기서 기다리므로 서로 기다리는 일(교착)이 없다.
- * 순서는 시간으로 짐작하지 않고 MySQL의 잠금 대기 기록에서 확인한다. 기록을 볼 권한이 없으면 통과가 아니라 '건너뜀'이 된다 (qa-env.sh test는 root).
+ * 순서는 {@link LockWaits}로 확인한다.
  * <p>
  * 로그인 확인을 지난 뒤 회원이 없어졌으면 401 UNAUTHENTICATED, 회원은 있는데 설정 행만 없으면 서버 문제이므로 500이다 (PO #333).
- * Todo·일정·일기·메모·D-Day·카테고리 추가가 탈퇴와 겹친 경우와, 겹친 요청이 끝난 뒤 로그인 세션이 Redis에 남는지도 여기서 본다.
+ * Todo·일정·일기·메모·D-Day·카테고리의 추가·수정·삭제·순서 이동이 탈퇴와 겹친 경우와, 겹친 요청이 끝난 뒤 로그인 세션이 Redis에 남는지도 여기서 본다.
  * 명세에 없는 500도 그대로 받아 비교하려고 명세 자동 대조가 없는 MockMvc를 쓴다.
  */
 @DisplayName("US-26·37 설정 저장과 탈퇴가 겹침 (#333)")
@@ -104,12 +98,16 @@ class SettingsWithdrawalOverlapAcceptanceTest extends AcceptanceTest {
     private final JsonMapper json = JsonMapper.builder().build();
     private final ExecutorService executor = Executors.newFixedThreadPool(2);
 
+    /** {@link #prepareContents}가 만든 것들의 id */
+    private final Map<String, Long> ids = new HashMap<>();
+    private LockWaits locks;
     private long member;
     private Browser leaving;
     private Browser otherDevice;
 
     @BeforeEach
     void memberReadyToLeave() throws Exception {
+        locks = new LockWaits(jdbc);
         member = createUser(EMAIL);
         setPassword(member, PW);
         leaving = login("203.0.113.50");
@@ -146,12 +144,12 @@ class SettingsWithdrawalOverlapAcceptanceTest extends AcceptanceTest {
         transaction.executeWithoutResult(status -> {
             // 탈퇴가 설정 행을 지운 뒤, 커밋하기 전에 멈추게 한다 (categories는 user_settings 다음에 지운다)
             jdbc.queryForList("SELECT category_id FROM categories WHERE user_id = ? FOR UPDATE", member);
-            waitingTables(); // 권한이 없으면 요청을 보내기 전에 건너뛴다
+            locks.tables(); // 권한이 없으면 요청을 보내기 전에 건너뛴다
             withdrawal.set(withdraw());
-            awaitWaiting(withdrawal.get(), "categories");
+            locks.await(withdrawal.get(), "categories");
             // 탈퇴가 로그인을 먼저 끝내므로, 그 전에 로그인 확인을 지난 요청은 회원을 직접 넣어 만든다
             save.set(executor.submit(() -> send(passedLoginCheck, patch(SETTINGS).content(DARK_AND_SIDEBAR), member)));
-            awaitWaiting(save.get(), "categories", "user_settings");
+            locks.await(save.get(), "categories", "user_settings");
         });
 
         assertThat(await(withdrawal.get())).as("탈퇴").isEqualTo(204);
@@ -246,7 +244,7 @@ class SettingsWithdrawalOverlapAcceptanceTest extends AcceptanceTest {
         """)
     @DisplayName("탈퇴 도중에 온 추가: 탈퇴를 기다렸다가 401 UNAUTHENTICATED, 탈퇴는 204, 남는 행 없음")
     void addDuringWithdrawal(String pausedAt, String what) throws Exception {
-        assertThat(addWhileDeletionWaits(pausedAt, what, this::withdraw, 204)).as(what).isEqualTo("401 UNAUTHENTICATED");
+        assertThat(writeWhileDeletionWaits(pausedAt, what, this::withdraw, 204)).as(what).isEqualTo("401 UNAUTHENTICATED");
         assertMemberGone();
     }
 
@@ -255,7 +253,7 @@ class SettingsWithdrawalOverlapAcceptanceTest extends AcceptanceTest {
     @DisplayName("휴면 4년 뒤 삭제 도중에 온 추가: 기다렸다가 401 UNAUTHENTICATED, 삭제는 성공, 남는 행 없음")
     void addDuringDormantDeletion(String what) throws Exception {
         LocalDateTime now = dormantFor4Years();
-        assertThat(addWhileDeletionWaits("sidebar_items", what, () -> executor.submit(() -> dormancy.deleteDormant(member, now)), true))
+        assertThat(writeWhileDeletionWaits("sidebar_items", what, () -> executor.submit(() -> dormancy.deleteDormant(member, now)), true))
             .as(what).isEqualTo("401 UNAUTHENTICATED");
         assertMemberGone();
     }
@@ -265,10 +263,10 @@ class SettingsWithdrawalOverlapAcceptanceTest extends AcceptanceTest {
     @DisplayName("추가가 먼저 저장되고 커밋하기 전에 온 탈퇴: 추가는 201, 탈퇴는 기다렸다가 그것까지 지운다")
     void addedFirst(String what) throws Exception {
         Future<Integer> withdrawal = transaction.execute(status -> {
-            waitingTables();
-            assertThat(add(otherDevice, what, null)).as(what).isEqualTo("201");
+            locks.tables();
+            assertThat(write(otherDevice, what, null)).as(what).isEqualTo("201");
             Future<Integer> sent = withdraw();
-            awaitWaiting(sent, "users");
+            locks.await(sent, "users");
             return sent;
         });
 
@@ -276,19 +274,95 @@ class SettingsWithdrawalOverlapAcceptanceTest extends AcceptanceTest {
         assertMemberGone();
     }
 
-    /** 삭제를 {@code pausedAt}에서 멈추고 추가를 보내, 추가도 어딘가에서 기다리는 것을 본 뒤 풀어 준다. 추가의 응답 */
-    private <T> String addWhileDeletionWaits(String pausedAt, String what, Supplier<Future<T>> deletion, T expected) throws Exception {
+    /** 카테고리 삭제는 그 카테고리의 일정·Todo를 한꺼번에 '미지정'으로 옮긴다 */
+    @ParameterizedTest(name = "{1} (탈퇴가 {0}에서 멈춤)")
+    @CsvSource(delimiter = '|', textBlock = """
+        sidebar_items        | Todo 수정
+        sidebar_items        | Todo 카테고리 바꿈
+        sidebar_items        | Todo 삭제
+        sidebar_items        | Todo 순서 이동
+        sidebar_items        | 일정 수정
+        sidebar_items        | 일정 삭제
+        sidebar_items        | 일기 덮어쓰기
+        sidebar_items        | 일기 삭제
+        sidebar_items        | 메모 수정
+        sidebar_items        | 메모 삭제
+        sidebar_items        | D-Day 수정
+        sidebar_items        | D-Day 삭제
+        sidebar_items        | D-Day 순서 이동
+        sidebar_items        | 카테고리 삭제
+        password_credentials | 카테고리 삭제
+        password_credentials | 카테고리 수정
+        password_credentials | 카테고리 순서 이동
+        """)
+    @DisplayName("탈퇴 도중에 온 수정·삭제·순서 이동: 탈퇴를 기다렸다가 401 UNAUTHENTICATED, 탈퇴는 204, 남는 행 없음")
+    void changeDuringWithdrawal(String pausedAt, String what) throws Exception {
+        prepareContents();
+        assertThat(writeWhileDeletionWaits(pausedAt, what, this::withdraw, 204)).as(what).isEqualTo("401 UNAUTHENTICATED");
+        assertMemberGone();
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @ValueSource(strings = {"Todo 수정", "Todo 삭제", "Todo 순서 이동", "일정 수정", "일정 삭제", "일기 덮어쓰기", "일기 삭제", "메모 수정", "메모 삭제",
+        "D-Day 수정", "D-Day 삭제", "D-Day 순서 이동", "카테고리 삭제"})
+    @DisplayName("휴면 4년 뒤 삭제 도중에 온 수정·삭제·순서 이동: 기다렸다가 401 UNAUTHENTICATED, 삭제는 성공, 남는 행 없음")
+    void changeDuringDormantDeletion(String what) throws Exception {
+        prepareContents();
+        LocalDateTime now = dormantFor4Years();
+        assertThat(writeWhileDeletionWaits("sidebar_items", what, () -> executor.submit(() -> dormancy.deleteDormant(member, now)), true))
+            .as(what).isEqualTo("401 UNAUTHENTICATED");
+        assertMemberGone();
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @ValueSource(strings = {"Todo 수정", "Todo 카테고리 바꿈", "Todo 삭제", "Todo 순서 이동", "일정 수정", "일정 삭제", "일기 덮어쓰기", "일기 삭제", "메모 수정", "메모 삭제",
+        "D-Day 수정", "D-Day 삭제", "D-Day 순서 이동", "카테고리 수정", "카테고리 삭제", "카테고리 순서 이동"})
+    @DisplayName("수정·삭제·순서 이동이 먼저 되고 커밋하기 전에 온 탈퇴: 먼저 온 것은 성공, 탈퇴는 기다렸다가 모두 지운다")
+    void changedFirst(String what) throws Exception {
+        prepareContents();
+        Future<Integer> withdrawal = transaction.execute(status -> {
+            locks.tables();
+            assertThat(write(otherDevice, what, null)).as(what).isIn("200", "204");
+            Future<Integer> sent = withdraw();
+            locks.await(sent, "users");
+            return sent;
+        });
+
+        assertThat(await(withdrawal)).as("탈퇴").isEqualTo(204);
+        assertMemberGone();
+    }
+
+    private void prepareContents() throws Exception {
+        for (String name : List.of("공부", "운동")) {
+            ids.put("카테고리 " + name, created("/api/v1/categories", "{\"name\":\"" + name + "\"}"));
+        }
+        String category = ",\"categoryId\":" + ids.get("카테고리 공부");
+        for (String name : List.of("1", "2")) {
+            ids.put("Todo " + name, created(TODOS, "{\"title\":\"할 일\",\"type\":\"DAY\",\"startDate\":\"2026-09-25\",\"endDate\":\"2026-09-25\"" + category + "}"));
+            ids.put("D-Day " + name, created("/api/v1/ddays", "{\"title\":\"디데이\",\"targetDate\":\"2026-10-01\"}"));
+        }
+        ids.put("일정", created("/api/v1/schedules", "{\"title\":\"일정\",\"allDay\":false,\"start\":\"2026-09-25T10:00:00\",\"end\":\"2026-09-25T11:00:00\"" + category + "}"));
+        ids.put("메모", created("/api/v1/memos", "{\"title\":\"메모\",\"content\":\"내용\"}"));
+        assertThat(write(otherDevice, "일기", null)).isEqualTo("201");
+    }
+
+    private long created(String url, String json) throws Exception {
+        return idOf(otherDevice.postJson(url, json).andExpect(status().isCreated()));
+    }
+
+    /** 삭제를 {@code pausedAt}에서 멈추고 쓰는 요청을 보내, 그 요청도 어딘가에서 기다리는 것을 본 뒤 풀어 준다. 그 요청의 응답 */
+    private <T> String writeWhileDeletionWaits(String pausedAt, String what, Supplier<Future<T>> deletion, T expected) throws Exception {
         Browser passedLoginCheck = new Browser(web(), "203.0.113.54").withCsrf();
         AtomicReference<Future<T>> deleted = new AtomicReference<>();
         AtomicReference<Future<String>> added = new AtomicReference<>();
 
         transaction.executeWithoutResult(status -> {
             jdbc.queryForList("SELECT user_id FROM " + pausedAt + " WHERE user_id = ? FOR UPDATE", member);
-            waitingTables();
+            locks.tables();
             deleted.set(deletion.get());
-            awaitWaiting(deleted.get(), pausedAt);
-            added.set(executor.submit(() -> add(passedLoginCheck, what, member)));
-            awaitWaiting(added.get(), waiting -> waiting.size() == 2, pausedAt + "와 다른 한 곳");
+            locks.await(deleted.get(), pausedAt);
+            added.set(executor.submit(() -> write(passedLoginCheck, what, member)));
+            locks.await(added.get(), waiting -> waiting.size() == 2, pausedAt + "와 다른 한 곳");
         });
 
         assertThat(await(deleted.get())).as("삭제").isEqualTo(expected);
@@ -302,12 +376,12 @@ class SettingsWithdrawalOverlapAcceptanceTest extends AcceptanceTest {
         return now;
     }
 
-    private static String addWeekTodo(Browser browser, Long userId) {
-        return add(browser, "주간 Todo", userId);
+    private String addWeekTodo(Browser browser, Long userId) {
+        return write(browser, "주간 Todo", userId);
     }
 
     /** {@code userId}가 있으면 로그인 확인을 지난 것으로, 없으면 그 브라우저의 로그인으로 */
-    private static String add(Browser browser, String what, Long userId) {
+    private String write(Browser browser, String what, Long userId) {
         MockHttpServletRequestBuilder request = switch (what) {
             case "주간 Todo" -> post(TODOS).content(WEEK_TODO);
             case "일정" -> post("/api/v1/schedules").content("{\"title\":\"일정\",\"allDay\":false,\"start\":\"2026-09-25T10:00:00\",\"end\":\"2026-09-25T11:00:00\"}");
@@ -315,6 +389,22 @@ class SettingsWithdrawalOverlapAcceptanceTest extends AcceptanceTest {
             case "메모" -> post("/api/v1/memos").content("{\"title\":\"메모\",\"content\":\"내용\"}");
             case "D-Day" -> post("/api/v1/ddays").content("{\"title\":\"디데이\",\"targetDate\":\"2026-10-01\"}");
             case "카테고리" -> post("/api/v1/categories").content("{\"name\":\"공부\"}");
+            case "Todo 수정" -> patch(TODOS + "/" + ids.get("Todo 1")).content("{\"title\":\"바꿈\"}");
+            case "Todo 카테고리 바꿈" -> patch(TODOS + "/" + ids.get("Todo 1")).content("{\"categoryId\":" + ids.get("카테고리 운동") + "}");
+            case "Todo 삭제" -> delete(TODOS + "/" + ids.get("Todo 1"));
+            case "Todo 순서 이동" -> put(TODOS + "/" + ids.get("Todo 1") + "/position").content("{\"afterId\":" + ids.get("Todo 2") + "}");
+            case "일정 수정" -> patch("/api/v1/schedules/" + ids.get("일정")).content("{\"title\":\"바꿈\"}");
+            case "일정 삭제" -> delete("/api/v1/schedules/" + ids.get("일정"));
+            case "일기 덮어쓰기" -> put("/api/v1/diaries/" + TODAY).content("{\"content\":\"바꿈\"}");
+            case "일기 삭제" -> delete("/api/v1/diaries/" + TODAY);
+            case "메모 수정" -> patch("/api/v1/memos/" + ids.get("메모")).content("{\"title\":\"바꿈\"}");
+            case "메모 삭제" -> delete("/api/v1/memos/" + ids.get("메모"));
+            case "D-Day 수정" -> patch("/api/v1/ddays/" + ids.get("D-Day 1")).content("{\"title\":\"바꿈\"}");
+            case "D-Day 삭제" -> delete("/api/v1/ddays/" + ids.get("D-Day 1"));
+            case "D-Day 순서 이동" -> put("/api/v1/ddays/" + ids.get("D-Day 1") + "/position").content("{\"afterId\":" + ids.get("D-Day 2") + "}");
+            case "카테고리 수정" -> patch("/api/v1/categories/" + ids.get("카테고리 공부")).content("{\"name\":\"바꿈\"}");
+            case "카테고리 삭제" -> delete("/api/v1/categories/" + ids.get("카테고리 공부"));
+            case "카테고리 순서 이동" -> put("/api/v1/categories/" + ids.get("카테고리 공부") + "/position").content("{\"afterId\":" + ids.get("카테고리 운동") + "}");
             default -> throw new IllegalArgumentException(what);
         };
         try {
@@ -375,7 +465,7 @@ class SettingsWithdrawalOverlapAcceptanceTest extends AcceptanceTest {
         TODOS + "?date=" + TODAY, "401 UNAUTHENTICATED", "POST " + TODOS, "401 UNAUTHENTICATED");
 
     /** 그 기기의 쿠키로 보낸 요청들의 응답 */
-    private static Map<String, String> access(Browser device) throws Exception {
+    private Map<String, String> access(Browser device) throws Exception {
         Map<String, String> responses = new LinkedHashMap<>();
         for (String url : List.of(ME, ME + "/sessions", SETTINGS, TODOS + "?date=" + TODAY)) {
             responses.put(url, result(device.get(url).andReturn().getResponse()));
@@ -404,10 +494,10 @@ class SettingsWithdrawalOverlapAcceptanceTest extends AcceptanceTest {
     /** 저장을 마쳤지만 커밋하지 않은 채 탈퇴를 보내, 탈퇴가 {@code table}에서 기다리는 것을 보고 커밋한다 */
     private void assertDeletedAfterSave(String body, String table) throws Exception {
         Future<Integer> withdrawal = transaction.execute(status -> {
-            waitingTables();
+            locks.tables();
             assertThat(settingsService.update(member, json.readTree(body)).darkMode()).isTrue();
             Future<Integer> sent = withdraw();
-            awaitWaiting(sent, table);
+            locks.await(sent, table);
             return sent;
         });
 
@@ -419,9 +509,9 @@ class SettingsWithdrawalOverlapAcceptanceTest extends AcceptanceTest {
     private <T> void assertBothSucceed(Supplier<Future<T>> deletion, T expected) throws Exception {
         Future<T> deleted = transaction.execute(status -> {
             jdbc.queryForList("SELECT user_id FROM user_settings WHERE user_id = ? FOR UPDATE", member);
-            waitingTables();
+            locks.tables();
             Future<T> sent = deletion.get();
-            awaitWaiting(sent, "user_settings");
+            locks.await(sent, "user_settings");
             assertThat(settingsService.update(member, json.readTree(DARK_AND_SIDEBAR)).darkMode()).isTrue();
             return sent;
         });
@@ -438,12 +528,12 @@ class SettingsWithdrawalOverlapAcceptanceTest extends AcceptanceTest {
         transaction.executeWithoutResult(status -> {
             // 저장이 설정 행을 쓴 뒤 사이드바를 지우려다 멈추게 한다
             jdbc.queryForList("SELECT user_id FROM sidebar_items WHERE user_id = ? FOR UPDATE", member);
-            waitingTables();
+            locks.tables();
             save.set(executor.submit(() -> device.perform(patch(SETTINGS).contentType(MediaType.APPLICATION_JSON).content(DARK_AND_SIDEBAR))
                 .andReturn().getResponse().getStatus()));
-            awaitWaiting(save.get(), "sidebar_items");
+            locks.await(save.get(), "sidebar_items");
             withdrawal.set(withdraw());
-            awaitWaiting(withdrawal.get(), "sidebar_items", "user_settings"); // 탈퇴는 사이드바를 잠그지 않은 채 설정을 기다린다
+            locks.await(withdrawal.get(), "sidebar_items", "user_settings"); // 탈퇴는 사이드바를 잠그지 않은 채 설정을 기다린다
         });
 
         assertThat(await(save.get())).as("저장").isEqualTo(200);
@@ -467,49 +557,6 @@ class SettingsWithdrawalOverlapAcceptanceTest extends AcceptanceTest {
 
     private int count(String table, long userId) {
         return jdbc.queryForObject("SELECT COUNT(*) FROM " + table + " WHERE user_id = ?", Integer.class, userId);
-    }
-
-    private void awaitWaiting(Future<?> request, String... tables) {
-        Set<String> expected = new TreeSet<>(List.of(tables));
-        awaitWaiting(request, expected::equals, expected.toString());
-    }
-
-    private void awaitWaiting(Future<?> request, Predicate<Set<String>> reached, String expected) {
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
-        Set<String> last = waitingTables();
-        while (!reached.test(last)) {
-            assertThat(request.isDone()).as("요청이 잠금을 기다리지 않고 끝남").isFalse();
-            assertThat(System.nanoTime()).as("10초 안에 %s 대기를 보지 못함. 마지막 기록: %s", expected, last).isLessThan(deadline);
-            pause();
-            last = waitingTables();
-        }
-    }
-
-    /** 지금 잠금을 기다리는 요청들이 기다리는 테이블 (이 테스트 DB만) */
-    private Set<String> waitingTables() {
-        try {
-            return new TreeSet<>(jdbc.queryForList("""
-                SELECT DISTINCT l.OBJECT_NAME
-                  FROM performance_schema.data_lock_waits w
-                  JOIN performance_schema.data_locks l
-                    ON l.ENGINE = w.ENGINE AND l.ENGINE_LOCK_ID = w.REQUESTING_ENGINE_LOCK_ID
-                 WHERE l.OBJECT_SCHEMA = DATABASE()
-                """, String.class));
-        } catch (DataAccessException e) {
-            // 1142 = 테이블 권한 없음
-            Assumptions.assumeFalse(NestedExceptionUtils.getMostSpecificCause(e) instanceof SQLException sql && sql.getErrorCode() == 1142,
-                "잠금 대기 기록을 볼 권한이 없어 순서를 확인할 수 없음 — qa-env.sh test에서 실행");
-            throw e;
-        }
-    }
-
-    private static void pause() {
-        try {
-            Thread.sleep(50);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw new AssertionError("기다리다 중단됨", e);
-        }
     }
 
     // ------------------------------------------------------------------ 요청
