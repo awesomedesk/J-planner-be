@@ -2,6 +2,8 @@ package com.awesomedesk.j_planner.api.v1.settings;
 
 import com.awesomedesk.j_planner.common.api.JsonMergePatch;
 import com.awesomedesk.j_planner.common.api.RequestValidator;
+import com.awesomedesk.j_planner.common.error.ApiException;
+import com.awesomedesk.j_planner.common.error.ErrorCode;
 import java.time.DayOfWeek;
 import java.util.Optional;
 import lombok.RequiredArgsConstructor;
@@ -54,7 +56,10 @@ public class SettingsService {
         return found(userId, settingsRepository.findById(userId));
     }
 
-    private static UserSettings found(Long userId, Optional<UserSettings> settings) {
-        return settings.orElseThrow(() -> new IllegalStateException("회원의 설정 행이 없습니다 (UserDataInitializer): user_id " + userId));
+    /** 로그인 확인을 지난 사이 탈퇴해 회원이 없으면 401. 회원은 있는데 설정 행만 없으면 서버 문제라 500 (#333) */
+    private UserSettings found(Long userId, Optional<UserSettings> settings) {
+        return settings.orElseThrow(() -> settingsRepository.countMembers(userId) == 0
+            ? new ApiException(ErrorCode.UNAUTHENTICATED)
+            : new IllegalStateException("회원의 설정 행이 없습니다 (UserDataInitializer): user_id " + userId));
     }
 }
