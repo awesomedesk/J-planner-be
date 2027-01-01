@@ -100,9 +100,15 @@ class EndedSessionAcceptanceTest extends AcceptanceTest {
         twoDevices(days);
         String ended = sessionId(other);
 
-        beforeResponse.set(() -> end(ending));
+        List<String> leftByEnding = new ArrayList<>();
+        beforeResponse.set(() -> {
+            end(ending);
+            leftByEnding.addAll(keysOf(ended));
+        });
         int late = other.get(TODOS).andReturn().getResponse().getStatus();
         assertThat(beforeResponse.get()).as("응답 직전에 끝냄").isNull();
+        // 어드민은 만료 예정표를 건드리지 않는다 (07 11-6-1) — 로그인할 때 적힌 칸은 남지만 세션을 되살리지 못하고 만료 때 지워진다
+        assertThat(leftByEnding).as("끝낸 직후 남은 키").allMatch(key -> ending == Ending.ADMIN_DELETES_KEYS && key.startsWith("jp:session:expirations:"));
 
         List<String> keys = keysOf(ended);
         boolean listed = sessions.findByPrincipalName(String.valueOf(member)).containsKey(ended);
@@ -111,7 +117,7 @@ class EndedSessionAcceptanceTest extends AcceptanceTest {
         int later = statusOf(ended);
         assertSoftly(softly -> {
             softly.assertThat(late).as("돌던 요청").isEqualTo(200);
-            softly.assertThat(keys).as("Redis에 다시 생긴 키").isEmpty();
+            softly.assertThat(keys).as("끝낸 뒤 Redis에 다시 생긴 키").isSubsetOf(leftByEnding);
             softly.assertThat(listed).as("기기 목록에 보임").isFalse();
             softly.assertThat(rightAfter).as("그 기기의 다음 요청").isEqualTo(401);
             softly.assertThat(later).as("2분 뒤 요청").isEqualTo(401);
