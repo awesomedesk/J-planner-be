@@ -28,7 +28,7 @@ class SettingsConcurrentUpdateAcceptanceTest extends AcceptanceTest {
     @Autowired
     private TransactionTemplate transaction;
 
-    private final ExecutorService executor = Executors.newFixedThreadPool(3);
+    private final ExecutorService executor = Executors.newFixedThreadPool(4);
 
     @AfterEach
     void stop() {
@@ -36,11 +36,12 @@ class SettingsConcurrentUpdateAcceptanceTest extends AcceptanceTest {
     }
 
     @Test
-    @DisplayName("겹침(실제 잠금 대기): 주차 숨김·월요일 시작·사이드바 순서를 함께 바꿔도 셋 다 남는다")
+    @DisplayName("겹침(실제 잠금 대기): 주차 숨김과 작은 체크칸 숨김·월요일 시작·사이드바 순서를 함께 바꿔도 모두 남는다")
     void differentFields() throws Exception {
         List<Future<Integer>> calls = whileSettingsLocked(
             "{\"showWeekNumbers\":false}",
             "{\"weekStartDay\":\"MON\"}",
+            "{\"showSmallTodoCheckboxes\":false}",
             "{\"sidebarItems\":[{\"type\":\"MEMO\",\"visible\":false},{\"type\":\"TODO\",\"visible\":true},{\"type\":\"DDAY\",\"visible\":true},{\"type\":\"DIARY\",\"visible\":true}]}");
 
         for (Future<Integer> call : calls) {
@@ -49,6 +50,7 @@ class SettingsConcurrentUpdateAcceptanceTest extends AcceptanceTest {
         getJson(URL)
             .andExpect(jsonPath("$.showWeekNumbers").value(false))
             .andExpect(jsonPath("$.weekStartDay").value("MON"))
+            .andExpect(jsonPath("$.showSmallTodoCheckboxes").value(false))
             .andExpect(jsonPath("$.sidebarItems[0].type").value("MEMO"))
             .andExpect(jsonPath("$.sidebarItems[0].visible").value(false))
             .andExpect(jsonPath("$.sidebarItems.length()").value(4));

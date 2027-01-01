@@ -1,6 +1,7 @@
 package com.awesomedesk.j_planner.acceptance;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
@@ -11,8 +12,11 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.awesomedesk.j_planner.common.crypto.DataCipher;
 import com.awesomedesk.j_planner.common.crypto.NotesEncryptor;
+import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -23,9 +27,13 @@ import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.io.ClassPathResource;
+import org.springframework.core.io.Resource;
+import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
+import org.springframework.dao.DataAccessException;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -310,6 +318,71 @@ class US32UserDataAcceptanceTest extends AcceptanceTest {
         assertThat(db.queryForObject("SELECT show_week_numbers FROM user_settings WHERE user_id = ?", String.class, member)).isEqualTo("Y");
         org.assertj.core.api.Assertions.assertThatThrownBy(() -> db.update("UPDATE user_settings SET show_week_numbers = 'X' WHERE user_id = ?", member))
             .isInstanceOf(org.springframework.dao.DataAccessException.class);
+    }
+
+    @Test
+    @DisplayName("D-154: V14가 기존 회원의 설정 행에 작은 Todo 체크칸 '표시'(Y)를 채우고 다른 설정은 그대로 둔다. 새 회원 행도 기본 Y, Y·N 말고는 거부")
+    void v14AddsShowSmallTodoCheckboxes(@Value("${spring.datasource.url}") String url,
+                                        @Value("${spring.datasource.username}") String username,
+                                        @Value("${spring.datasource.password}") String password) {
+        DriverManagerDataSource dataSource = new DriverManagerDataSource(url.replaceFirst("/jp_test\\?", "/jp_test_migration?"), username, password);
+        JdbcTemplate db = new JdbcTemplate(dataSource);
+        Flyway v13 = flyway(dataSource, "13");
+        v13.clean();
+        v13.migrate();
+        long admin = db.queryForObject("SELECT user_id FROM users", Long.class);
+        db.update("UPDATE user_settings SET week_start_day = 'MON', start_view = 'WEEK', time_format = '12H', slot_minutes = 30, show_week_numbers = 'N',"
+            + " dark_mode = 'Y', color_theme = 'GRAY', sidebar_open = 'N', updated_at = '2026-09-01 10:00:00' WHERE user_id = ?", admin);
+        Map<String, Object> before = db.queryForMap("SELECT * FROM user_settings WHERE user_id = ?", admin);
+
+        flyway(dataSource, "latest").migrate();
+
+        Map<String, Object> after = db.queryForMap("SELECT * FROM user_settings WHERE user_id = ?", admin);
+        assertThat(after).containsAllEntriesOf(before).containsEntry("show_small_todo_checkboxes", "Y").hasSize(before.size() + 1);
+        long member = newMemberWithSettings(db);
+        assertThat(db.queryForObject("SELECT show_small_todo_checkboxes FROM user_settings WHERE user_id = ?", String.class, member)).isEqualTo("Y");
+        assertThatThrownBy(() -> db.update("UPDATE user_settings SET show_small_todo_checkboxes = 'X' WHERE user_id = ?", member))
+            .isInstanceOf(DataAccessException.class);
+    }
+
+    @Test
+    @DisplayName("D-154: BE만 V14 이전으로 되돌려도 된다 — V14를 모르는 Flyway가 그대로 켜지고, 예전 코드의 가입·설정 저장 SQL이 되며 회원이 고른 '숨김'은 남는다")
+    void codeBeforeV14WorksOnV14Database(@Value("${spring.datasource.url}") String url,
+                                         @Value("${spring.datasource.username}") String username,
+                                         @Value("${spring.datasource.password}") String password,
+                                         @TempDir Path oldMigrations) throws IOException {
+        DriverManagerDataSource dataSource = new DriverManagerDataSource(url.replaceFirst("/jp_test\\?", "/jp_test_migration?"), username, password);
+        JdbcTemplate db = new JdbcTemplate(dataSource);
+        Flyway latest = flyway(dataSource, "latest");
+        latest.clean();
+        latest.migrate();
+        long admin = db.queryForObject("SELECT user_id FROM users", Long.class);
+        db.update("UPDATE user_settings SET show_small_todo_checkboxes = 'N' WHERE user_id = ?", admin);
+
+        // 예전 jar에는 V14 파일이 없다
+        for (Resource file : new PathMatchingResourcePatternResolver().getResources("classpath:db/migration/V*.sql")) {
+            if (Integer.parseInt(file.getFilename().substring(1, file.getFilename().indexOf("__"))) < 14) {
+                Files.write(oldMigrations.resolve(file.getFilename()), file.getContentAsByteArray());
+            }
+        }
+        Flyway old = Flyway.configure().dataSource(dataSource).locations("filesystem:" + oldMigrations)
+            .placeholders(Map.of("admin_email", "Owner@Test.local")).load();
+        assertThat(old.migrate().migrationsExecuted).isZero();
+
+        db.update("UPDATE user_settings SET color_theme = 'GRAY', dark_mode = 'Y', show_week_numbers = 'N', sidebar_open = 'N', slot_minutes = 30,"
+            + " start_view = 'WEEK', time_format = '12H', updated_at = '2026-09-25 09:00:00', week_start_day = 'MON' WHERE user_id = ?", admin);
+        assertThat(db.queryForMap("SELECT show_small_todo_checkboxes, week_start_day FROM user_settings WHERE user_id = ?", admin))
+            .containsEntry("show_small_todo_checkboxes", "N").containsEntry("week_start_day", "MON");
+        assertThat(db.queryForObject("SELECT show_small_todo_checkboxes FROM user_settings WHERE user_id = ?", String.class, newMemberWithSettings(db)))
+            .isEqualTo("Y");
+    }
+
+    /** UserDataInitializer와 같은 SQL — 회원번호만 넣는다 */
+    private static long newMemberWithSettings(JdbcTemplate db) {
+        db.update("INSERT INTO users (email, name, status) VALUES ('new@test.local', '새 회원', 'ACTIVE')");
+        long member = db.queryForObject("SELECT user_id FROM users WHERE email = 'new@test.local'", Long.class);
+        db.update("INSERT INTO user_settings (user_id) VALUES (?)", member);
+        return member;
     }
 
     @Test

@@ -1,5 +1,6 @@
 package com.awesomedesk.j_planner.acceptance;
 
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -32,7 +33,8 @@ class US26US27SettingsAcceptanceTest extends AcceptanceTest {
             .andExpect(jsonPath("$.timetableEndHour").doesNotExist())
             .andExpect(jsonPath("$.darkMode").value(false))
             .andExpect(jsonPath("$.colorTheme").value("GREEN"))
-            .andExpect(jsonPath("$.showWeekNumbers").value(true));
+            .andExpect(jsonPath("$.showWeekNumbers").value(true))
+            .andExpect(jsonPath("$.showSmallTodoCheckboxes").value(true));
     }
 
     @Test
@@ -103,6 +105,50 @@ class US26US27SettingsAcceptanceTest extends AcceptanceTest {
         patchJson(URL, "{\"showWeekNumbers\":false}").andExpect(status().isOk());
         patchJson(URL, "{\"colorTheme\":\"GRAY\"}").andExpect(status().isOk());
         getJson(URL).andExpect(jsonPath("$.showWeekNumbers").value(false));
+    }
+
+    @Test
+    @DisplayName("D-154: 작은 Todo 체크칸(showSmallTodoCheckboxes) — 기본 표시, 숨기고 표시하면 저장되고 다시 읽어도 유지, 이 항목을 모르는 예전 화면이 다른 항목을 바꿔도 그대로")
+    void showSmallTodoCheckboxes() throws Exception {
+        getJson(URL).andExpect(jsonPath("$.showSmallTodoCheckboxes").value(true));
+
+        patchJson(URL, "{\"showSmallTodoCheckboxes\":false}").andExpect(status().isOk())
+            .andExpect(jsonPath("$.showSmallTodoCheckboxes").value(false))
+            .andExpect(jsonPath("$.showWeekNumbers").value(true));
+        getJson(URL).andExpect(jsonPath("$.showSmallTodoCheckboxes").value(false));
+
+        patchJson(URL, "{\"colorTheme\":\"GRAY\",\"showWeekNumbers\":false}").andExpect(status().isOk())
+            .andExpect(jsonPath("$.showSmallTodoCheckboxes").value(false));
+        getJson(URL).andExpect(jsonPath("$.showSmallTodoCheckboxes").value(false));
+
+        patchJson(URL, "{\"showSmallTodoCheckboxes\":true}").andExpect(status().isOk());
+        getJson(URL).andExpect(jsonPath("$.showSmallTodoCheckboxes").value(true))
+            .andExpect(jsonPath("$.showWeekNumbers").value(false));
+    }
+
+    @Test
+    @DisplayName("D-154: true·false만 — null·문자열(\"false\" 포함)·숫자는 400(showSmallTodoCheckboxes)이고 함께 보낸 항목도 저장 안 됨")
+    void showSmallTodoCheckboxesValidation() throws Exception {
+        for (String wrong : new String[] {"null", "\"no\"", "\"false\"", "\"\"", "0", "1", "{}", "[]"}) {
+            patchJson(URL, "{\"darkMode\":true,\"showSmallTodoCheckboxes\":" + wrong + "}").andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"))
+                .andExpect(jsonPath("$.errors[0].field").value("showSmallTodoCheckboxes"));
+        }
+        getJson(URL).andExpect(jsonPath("$.showSmallTodoCheckboxes").value(true))
+            .andExpect(jsonPath("$.darkMode").value(false));
+    }
+
+    @Test
+    @DisplayName("D-154: 회원마다 따로 저장하고, 숨겨도 Todo 완료는 그대로 된다 (화면 표시만 정하는 값)")
+    void showSmallTodoCheckboxesPerMember() throws Exception {
+        long other = createUser("other@test.local");
+        patchJson(URL, "{\"showSmallTodoCheckboxes\":false}").andExpect(status().isOk());
+
+        mvc.perform(get(URL).with(as(other))).andExpect(status().isOk())
+            .andExpect(jsonPath("$.showSmallTodoCheckboxes").value(true));
+        long todo = createDayTodo("메일 확인", TODAY);
+        patchJson("/api/v1/todos/" + todo, "{\"completed\":true}").andExpect(status().isOk())
+            .andExpect(jsonPath("$.completed").value(true));
     }
 
     @Test

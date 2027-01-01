@@ -12,6 +12,7 @@ import jakarta.persistence.LockModeType;
 import jakarta.validation.Validation;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -54,6 +55,33 @@ class SettingsConcurrentUpdateTest {
         assertThat(row.saved.showWeekNumbers()).isFalse();
         assertThat(row.saved.weekStartDay()).isEqualTo(WeekStartDay.MON);
         assertThat(row.saved.colorTheme()).isEqualTo(ColorTheme.GRAY); // 보내지 않은 항목은 그대로
+    }
+
+    @Test
+    @DisplayName("D-154 겹친 요청: 작은 Todo 체크칸 숨김과 월요일 시작이 순서와 상관없이 둘 다 남는다")
+    void smallTodoCheckboxes() throws Exception {
+        overlap("{\"showSmallTodoCheckboxes\":false}", "{\"weekStartDay\":\"MON\"}");
+        assertThat(smallTodoCheckboxes(row.saved)).isEqualTo(false);
+        assertThat(row.saved.weekStartDay()).isEqualTo(WeekStartDay.MON);
+
+        overlap("{\"weekStartDay\":\"SUN\"}", "{\"showSmallTodoCheckboxes\":true}");
+        assertThat(smallTodoCheckboxes(row.saved)).isEqualTo(true);
+        assertThat(row.saved.weekStartDay()).isEqualTo(WeekStartDay.SUN);
+    }
+
+    @Test
+    @DisplayName("D-154 작은 Todo 체크칸: true·false만 — null·문자열·숫자는 그 필드 오류이고 함께 보낸 항목도 저장하지 않는다")
+    void smallTodoCheckboxesOnlyBoolean() {
+        for (String wrong : List.of("null", "\"no\"", "\"false\"", "\"\"", "0", "1", "{}", "[]")) {
+            assertFieldError(() -> patch("{\"weekStartDay\":\"MON\",\"showSmallTodoCheckboxes\":" + wrong + "}"), "showSmallTodoCheckboxes");
+        }
+        assertThat(row.saved.weekStartDay()).isEqualTo(WeekStartDay.SUN);
+        assertThat(smallTodoCheckboxes(row.saved)).isEqualTo(true);
+    }
+
+    /** 설정을 JSON으로 바꿨을 때의 값. 항목이 없으면 null */
+    private Object smallTodoCheckboxes(Object settings) {
+        return mapper.convertValue(settings, Map.class).get("showSmallTodoCheckboxes");
     }
 
     @Test
@@ -139,7 +167,10 @@ class SettingsConcurrentUpdateTest {
 
         final ReentrantLock lock = new ReentrantLock(true);
         final ThreadLocal<UserSettings> entity = new ThreadLocal<>();
-        volatile SettingsRequest saved = new SettingsRequest(WeekStartDay.SUN, StartView.MONTH, TimeFormat.H24, 60, true, false, ColorTheme.GRAY, true, List.of());
+        volatile SettingsRequest saved = JsonMapper.builder().build().readValue("""
+            {"weekStartDay":"SUN","startView":"MONTH","timeFormat":"24H","slotMinutes":60,"showWeekNumbers":true,"showSmallTodoCheckboxes":true,
+             "darkMode":false,"colorTheme":"GRAY","sidebarOpen":true,"sidebarItems":[]}
+            """, SettingsRequest.class);
         volatile int lockedReads;
         Runnable afterRead = () -> { };
         Runnable beforeCommit = () -> { };
