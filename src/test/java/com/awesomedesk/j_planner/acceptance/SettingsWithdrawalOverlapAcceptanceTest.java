@@ -291,7 +291,7 @@ class SettingsWithdrawalOverlapAcceptanceTest extends AcceptanceTest {
     // ------------------------------------------------------------------ 겹친 요청이 끝난 뒤의 로그인 세션
 
     @Test
-    @DisplayName("다른 기기의 저장이 탈퇴와 겹침: 기기 목록은 비고 그 기기는 401. 지금 동작: 세션 본문은 Redis에 14일 남는다")
+    @DisplayName("다른 기기의 저장이 탈퇴와 겹침: 기기 목록은 비고 그 기기는 401, 세션 본문도 Redis에 남지 않는다")
     void otherDeviceSession() throws Exception {
         String overlapped = sessionKey(otherDevice);
         String notOverlapped = sessionKey(leaving);
@@ -299,13 +299,13 @@ class SettingsWithdrawalOverlapAcceptanceTest extends AcceptanceTest {
 
         assertRowsGone();
         assertNoDevices();
-        assertThat(redis.getExpire(notOverlapped)).as("겹치지 않은 세션 본문의 남은 시간(초)").isLessThanOrEqualTo(300);
+        assertThat(redis.hasKey(notOverlapped)).as("겹치지 않은 세션 본문").isFalse();
         assertThat(access(otherDevice)).isEqualTo(ALL_401);
-        assertBodyLeft(overlapped);
+        assertThat(redis.hasKey(overlapped)).as("겹친 세션 본문").isFalse();
     }
 
     @Test
-    @DisplayName("탈퇴한 브라우저의 다른 탭(같은 쿠키)의 저장이 겹침: 기기 목록은 비고 그 쿠키는 401. 지금 동작: 세션 본문은 Redis에 14일 남는다")
+    @DisplayName("탈퇴한 브라우저의 다른 탭(같은 쿠키)의 저장이 겹침: 기기 목록은 비고 그 쿠키는 401, 세션 본문도 Redis에 남지 않는다")
     void sameCookieSession() throws Exception {
         Browser tab = new Browser(web(), leaving.ip);
         tab.sid = leaving.sid;
@@ -316,11 +316,11 @@ class SettingsWithdrawalOverlapAcceptanceTest extends AcceptanceTest {
         assertMemberGone();
         assertNoDevices();
         assertThat(access(tab)).isEqualTo(ALL_401);
-        assertBodyLeft(overlapped);
+        assertThat(redis.hasKey(overlapped)).as("겹친 세션 본문").isFalse();
     }
 
     @Test
-    @DisplayName("로그인 17일째 기기의 저장이 탈퇴와 겹침: 기기 목록은 비고 1분 뒤부터 401. 지금 동작: 그 전 1분은 로그인된 것으로 통과한다(빈 목록만 보임)")
+    @DisplayName("로그인 17일째 기기의 저장이 탈퇴와 겹침: 기기 목록은 비고 그 기기는 바로 401, 세션 본문도 Redis에 남지 않는다")
     void oldDeviceSession() throws Exception {
         clock.advance(Duration.ofDays(17)); // 16일이 지나면 요청마다 세션의 미사용 만료를 다시 쓴다 (SessionLifetimeFilter)
         leaving.postJson(ME + "/reauth", "{\"password\":\"" + PW + "\"}").andExpect(status().isNoContent());
@@ -329,24 +329,8 @@ class SettingsWithdrawalOverlapAcceptanceTest extends AcceptanceTest {
 
         assertRowsGone();
         assertNoDevices();
-        for (String url : List.of(TODOS + "?date=" + TODAY, ME + "/sessions")) {
-            MockHttpServletResponse response = otherDevice.get(url).andReturn().getResponse();
-            assertThat(response.getStatus() + " " + response.getContentAsString()).as(url).isEqualTo("200 []");
-        }
-        // 회원 행을 읽거나 회원 설정이 필요한 요청은 이때도 막힌다
-        assertThat(result(otherDevice.get(ME).andReturn().getResponse())).isEqualTo("401 UNAUTHENTICATED");
-        assertThat(addWeekTodo(otherDevice, null)).isEqualTo("401 UNAUTHENTICATED");
-
-        clock.advance(Duration.ofMinutes(1)); // 1분마다 회원을 다시 확인한다 (SessionPolicyInterceptor)
-        assertThat(access(otherDevice)).as("1분 뒤").isEqualTo(ALL_401);
-        assertThat(redis.getExpire(overlapped)).as("1분 뒤 세션 본문의 남은 시간(초)").isLessThanOrEqualTo(300);
-        assertRowsGone();
-    }
-
-    /** 끝낸 세션의 본문은 5분 뒤 사라지지만, 그 세션으로 돌던 요청이 나중에 끝나면 만료를 다시 14일로 쓴다 (Spring Session). 로그인에는 쓸 수 없다 */
-    private void assertBodyLeft(String key) {
-        assertThat(redis.getExpire(key)).as("겹친 세션 본문의 남은 시간(초)").isGreaterThan(Duration.ofDays(13).toSeconds());
-        assertThat(redis.opsForHash().keys(key)).as("남은 항목").contains("sessionAttr:jp.ip", "sessionAttr:jp.userAgent", "sessionAttr:SPRING_SECURITY_CONTEXT");
+        assertThat(access(otherDevice)).isEqualTo(ALL_401);
+        assertThat(redis.hasKey(overlapped)).as("겹친 세션 본문").isFalse();
     }
 
     private static final Map<String, String> ALL_401 = Map.of(
