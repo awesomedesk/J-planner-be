@@ -19,6 +19,12 @@ spring:
     active: local
   jackson:
     time-zone: Asia/Seoul
+  # Redis가 꺼지거나 답하지 않을 때 기다리는 시간 (#333). 정하지 않으면 명령 60초·연결 10초라 FE 제한 시간(10초)을 넘는다. 어드민과 같은 값.
+  # 한 요청에서 이어서 기다리지 않게 하는 것은 common/auth/RedisWaits
+  data:
+    redis:
+      timeout: 2s
+      connect-timeout: 2s
   # 테이블은 Flyway 마이그레이션(db/migration/V*.sql)으로 만들고 바꾼다.
   # 이미 테이블이 있는데 적용 기록이 없는 DB(예전 로컬 DB, local-reset.sql로 만든 DB)는 V1로 기록하고 시작한다.
   flyway:

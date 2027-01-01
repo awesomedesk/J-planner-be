@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -19,6 +20,7 @@ import com.awesomedesk.j_planner.common.auth.AuthUser;
 import com.awesomedesk.j_planner.common.auth.CreatedSession;
 import com.awesomedesk.j_planner.common.auth.DeviceSessions;
 import com.awesomedesk.j_planner.common.auth.EndedSessions;
+import com.awesomedesk.j_planner.common.auth.RedisWaits;
 import com.awesomedesk.j_planner.common.auth.SessionStoreErrors;
 import com.awesomedesk.j_planner.common.error.GlobalExceptionHandler;
 import com.awesomedesk.j_planner.common.error.ProblemWriter;
@@ -97,7 +99,7 @@ class RedisOutageTest {
     }
 
     @Test
-    @DisplayName("답 없는 Redis: 로그인된 요청·새 로그인은 운영 설정으로 10초 전에 500, 서비스 건강 확인은 바로 200. 다시 답하면 로그인도 그대로 200")
+    @DisplayName("답 없는 Redis: 로그인된 요청·새 로그인은 운영 설정으로 10초 전에 500, 쿠키 없는 건강 확인은 바로 200. 다시 답하면 로그인도 그대로 200")
     void silent() throws Exception {
         start(null);
         String session = login().session();
@@ -106,9 +108,11 @@ class RedisOutageTest {
         assertFailsInTime("me", call("me", session));
         assertFailsInTime("login", call("login", session));
         assertFailsInTime("touch", call("touch", session));
-        Answer health = call("health", session);
+        Answer health = call("health", null);
+        System.out.println("[측정] health " + health.status() + " " + health.millis() + "ms");
         assertThat(health.status()).isEqualTo(200);
         assertThat(health.millis()).isLessThan(1000);
+        assertInTime("로그인 쿠키를 붙인 health", call("health", session)); // 세션을 읽으므로 200이 아니다
         Answer actuator = actuatorHealth();
         assertThat(actuator.status()).isEqualTo(503);
         assertInTime("actuator", actuator);
@@ -130,7 +134,7 @@ class RedisOutageTest {
     }
 
     @Test
-    @DisplayName("꺼진 Redis: 10초 전에 500, 건강 확인은 바로 200. 다시 켜면 서버를 다시 켜지 않아도 같은 로그인으로 200")
+    @DisplayName("꺼진 Redis: 10초 전에 500, 쿠키 없는 건강 확인은 바로 200. 다시 켜면 서버를 다시 켜지 않아도 같은 로그인으로 200")
     void stopped() throws Exception {
         start(null);
         String session = login().session();
@@ -138,7 +142,7 @@ class RedisOutageTest {
         redis.stop();
         assertFailsInTime("me", call("me", session));
         assertFailsInTime("login", call("login", null));
-        assertThat(call("health", session).status()).isEqualTo(200);
+        assertThat(call("health", null).status()).isEqualTo(200);
 
         redis.start();
         long start = System.nanoTime();
@@ -298,7 +302,7 @@ class RedisOutageTest {
 
     @EnableAutoConfiguration
     @Import({TestController.class, AuthController.class, HealthController.class, LoginService.class, LoginRateLimiter.class, RateLimits.class, RateLimitKeys.class,
-        RequestLimits.class, ClientIp.class, DeviceSessions.class, CreatedSession.class, EndedSessions.class, SessionStoreErrors.class, SessionConfig.class,
+        RequestLimits.class, ClientIp.class, DeviceSessions.class, CreatedSession.class, EndedSessions.class, RedisWaits.class, SessionStoreErrors.class, SessionConfig.class,
         SecurityConfig.class, GoogleOidcConfig.class, WebConfig.class, ClockConfig.class, ProblemWriter.class, GlobalExceptionHandler.class})
     static class App {
 
@@ -308,6 +312,7 @@ class RedisOutageTest {
             ResultSet row = mock(ResultSet.class, call -> call.getMethod().getReturnType() == long.class ? (Object) USER : false);
             when(jdbc.query(anyString(), any(RowMapper.class), any(Object[].class)))
                 .thenAnswer(call -> List.of(call.<RowMapper<?>>getArgument(1).mapRow(row, 0)));
+            when(jdbc.queryForList(anyString(), eq(Boolean.class), any(Object[].class))).thenReturn(List.of(false)); // 1분마다 보는 정지 여부
             return jdbc;
         }
 

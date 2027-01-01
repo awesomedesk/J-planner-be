@@ -2,9 +2,11 @@ package com.awesomedesk.j_planner.config;
 
 import com.awesomedesk.j_planner.common.auth.DeviceSessions;
 import com.awesomedesk.j_planner.common.auth.EndedSessions;
+import com.awesomedesk.j_planner.common.auth.RedisWaits;
 import com.awesomedesk.j_planner.common.auth.SessionLifetimeFilter;
 import com.awesomedesk.j_planner.common.auth.SessionPolicyInterceptor;
 import jakarta.servlet.DispatcherType;
+import jakarta.servlet.Filter;
 import java.time.Clock;
 import java.time.Duration;
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
@@ -28,6 +30,7 @@ import org.springframework.session.web.http.SessionRepositoryFilter;
  *       Redis 기록도 로그인부터 30일까지만 ({@code SessionLifetimeFilter}, #333)</li>
  *   <li>쿠키 {@code __Host-JP_SID}: Secure · HttpOnly · SameSite=Lax · Path=/ · Domain 없음 · 30일 (브라우저를 껐다 켜도 유지)</li>
  *   <li>끝낸 세션은 늦게 끝난 요청이 되살리지 못한다 ({@code EndedSessions}, #333)</li>
+ *   <li>Redis가 답하지 않으면 한 요청에서 한 번만 기다리고 실패한다 ({@code RedisWaits}, 대기 시간은 application.yml, #333)</li>
  *   <li>Redis CONFIG 명령은 쓰지 않는다(운영 Redis는 막음). 만료 알림이 필요하면 redis.conf에 {@code notify-keyspace-events Egx}</li>
  * </ul>
  */
@@ -55,6 +58,16 @@ public class SessionConfig {
     @Bean
     public SessionPolicyInterceptor sessionPolicyInterceptor(JdbcTemplate jdbc, DeviceSessions deviceSessions, Clock clock) {
         return new SessionPolicyInterceptor(jdbc, deviceSessions, clock);
+    }
+
+    /** Spring Session 필터 바로 앞 — 그 필터가 요청 끝에 저장하는 것까지 한 요청으로 센다 ({@link RedisWaits}) */
+    @Bean
+    public FilterRegistrationBean<Filter> redisWaitsFilter() {
+        FilterRegistrationBean<Filter> registration = new FilterRegistrationBean<>(RedisWaits::filter);
+        registration.setName("redisWaitsFilter");
+        registration.setOrder(SessionRepositoryFilter.DEFAULT_ORDER - 1);
+        registration.setDispatcherTypes(DispatcherType.REQUEST, DispatcherType.ASYNC, DispatcherType.ERROR);
+        return registration;
     }
 
     /** Spring Session 필터 바로 다음 — Spring Security 필터에서 끝나는 요청(구글 연결 등)이 세션을 읽을 때도 거치게 */

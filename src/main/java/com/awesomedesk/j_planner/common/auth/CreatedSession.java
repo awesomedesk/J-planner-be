@@ -13,7 +13,7 @@ import org.springframework.stereotype.Component;
  */
 @Aspect
 @Component
-@Order(SessionStoreErrors.ORDER + 2)
+@Order(SessionStoreErrors.ORDER + 3)
 public class CreatedSession {
 
     private final ThreadLocal<Session[]> wanted = new ThreadLocal<>();

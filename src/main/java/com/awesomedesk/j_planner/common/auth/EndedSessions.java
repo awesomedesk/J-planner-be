@@ -30,7 +30,7 @@ import org.springframework.stereotype.Component;
  */
 @Aspect
 @Component
-@Order(SessionStoreErrors.ORDER + 1)
+@Order(SessionStoreErrors.ORDER + 2)
 public class EndedSessions {
 
     /** Spring Session 본문(hash)의 만든 시각 칸 */
