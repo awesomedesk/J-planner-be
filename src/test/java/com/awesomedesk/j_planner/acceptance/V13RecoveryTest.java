@@ -100,7 +100,8 @@ class V13RecoveryTest extends IntegrationTest {
 
         assertThat(state()).isEqualTo(BEFORE_V13);
         for (Resource file : new PathMatchingResourcePatternResolver().getResources("classpath:db/migration/V*.sql")) {
-            if (!file.getFilename().startsWith("V13__")) {
+            // 예전 코드에는 V13뿐 아니라 그 뒤 파일도 없다. 뒤 파일이 남으면 Flyway가 V13을 "빠진 파일"로 보고 멈춘다
+            if (Integer.parseInt(file.getFilename().replaceAll("^V(\\d+)__.*", "$1")) < 13) {
                 Files.write(oldMigrations.resolve(file.getFilename()), file.getContentAsByteArray());
             }
         }
