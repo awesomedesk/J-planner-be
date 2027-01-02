@@ -1,5 +1,6 @@
 package com.awesomedesk.j_planner.common.metrics;
 
+import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;
 import jakarta.annotation.PostConstruct;
 import lombok.RequiredArgsConstructor;
@@ -54,6 +55,11 @@ public class SecurityMetrics {
     /** @param rule 08 13-8 '요청 제한 rule 값' 표의 값 (감사 기록 detail.rule과 같게) */
     public void rateLimited(String rule) {
         registry.counter("jp.ratelimit.rejected", "rule", rule).increment();
+    }
+
+    /** 확인표가 필수인지 0/1 (08 13-8). 꺼진 채 공개된 서버를 알림이 찾게 — 서버를 켤 때 한 번 */
+    public void accountTicketRequired(boolean required) {
+        Gauge.builder("jp.account.ticket.required", () -> required ? 1 : 0).register(registry);
     }
 
     /** @param reason MISSING(개발 중 통과시킨 것도) / UNREADABLE / CHANGED (08 13-9) */

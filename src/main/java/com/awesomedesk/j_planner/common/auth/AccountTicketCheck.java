@@ -40,6 +40,7 @@ public class AccountTicketCheck {
         this.tickets = tickets;
         this.metrics = metrics;
         this.required = required;
+        metrics.accountTicketRequired(required);
     }
 
     public HandlerInterceptor interceptor() {

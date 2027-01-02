@@ -45,11 +45,11 @@ class BlankKeyTest {
     @DisplayName("tst·prd: 확인표 키나 요청 제한 키가 비었거나 공백이면 켜지지 않는다 — 오류에 설정 이름은 있고 다른 키의 값은 없다")
     void blankStopsStartup(String profile, String blank) {
         server(profile, blank, KEY).run(context -> {
-            assertThat(context).hasFailed().getFailure().rootCause().hasMessageContaining("JP_ACCOUNT_TICKET_KEY");
+            assertThat(context).hasFailed().getFailure().rootCause().hasMessageContainingAll("JP_ACCOUNT_TICKET_KEY", "비어 있습니다");
             assertThat(context.getStartupFailure().toString()).doesNotContain(KEY);
         });
         server(profile, KEY, blank).run(context -> {
-            assertThat(context).hasFailed().getFailure().rootCause().hasMessageContaining("JP_RATELIMIT_KEY");
+            assertThat(context).hasFailed().getFailure().rootCause().hasMessageContainingAll("JP_RATELIMIT_KEY", "비어 있습니다");
             assertThat(context.getStartupFailure().toString()).doesNotContain(KEY);
         });
     }

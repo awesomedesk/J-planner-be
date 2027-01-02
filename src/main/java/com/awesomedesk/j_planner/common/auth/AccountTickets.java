@@ -19,7 +19,7 @@ import org.springframework.stereotype.Component;
  * <ul>
  *   <li>저장하지 않는다. 받을 때마다 달라서 밖에서는 두 값이 같은 회원 것인지 알 수 없고, 이 값으로 로그인할 수 없다</li>
  *   <li>봉인이 맞아야 우리가 만든 값 — 깨진 값·바뀐 키를 '다른 회원'으로 단정하지 않는다</li>
- *   <li>키 = {@code app.account-ticket.key} (base64 32바이트 이상, tst·prd는 {@code JP_ACCOUNT_TICKET_KEY} 필수). 쉼표로 이전 키를 뒤에 적으면
+ *   <li>키 = {@code app.account-ticket.key} (base64 32바이트 이상, tst·prd는 {@code JP_ACCOUNT_TICKET_KEY} 필수, 비어 있으면 켜지지 않음). 쉼표로 이전 키를 뒤에 적으면
  *       그 키로 만든 확인표도 인정한다. 로컬에서 비우면 켤 때마다 무작위 — 다시 켜면 열려 있던 화면은 새로고침해야 한다</li>
  * </ul>
  * 값을 로그에 남기지 않는다.
@@ -47,8 +47,12 @@ public class AccountTickets {
     /** 첫 번째로 만들고 모두 인정 */
     private final List<SecretKeySpec> keys;
 
-    public AccountTickets(@Value("${app.account-ticket.key:}") String base64Keys) {
+    /** @param randomAllowed 키가 없을 때 무작위로 대신해도 되는지 — 로컬만 (application-local.yml) */
+    public AccountTickets(@Value("${app.account-ticket.key:}") String base64Keys, @Value("${app.random-keys-allowed:false}") boolean randomAllowed) {
         if (base64Keys == null || base64Keys.isBlank()) {
+            if (!randomAllowed) {
+                throw new IllegalStateException("app.account-ticket.key(JP_ACCOUNT_TICKET_KEY)가 비어 있습니다 — 확인표 키(base64 32바이트 이상)를 설정하세요");
+            }
             byte[] bytes = new byte[MIN_KEY_BYTES];
             random.nextBytes(bytes);
             this.keys = List.of(new SecretKeySpec(bytes, ALGORITHM));
