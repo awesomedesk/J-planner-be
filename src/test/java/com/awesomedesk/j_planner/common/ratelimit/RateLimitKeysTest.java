@@ -19,9 +19,9 @@ class RateLimitKeysTest {
     @Test
     @DisplayName("같은 키·같은 값이면 같은 32자 hex, 키가 다르면 다르다")
     void stableAndKeyed() {
-        RateLimitKeys keys = new RateLimitKeys(KEY);
-        assertThat(keys.hash("198.51.100.7")).hasSize(32).isEqualTo(new RateLimitKeys(KEY).hash("198.51.100.7"));
-        assertThat(keys.hash("198.51.100.7")).isNotEqualTo(new RateLimitKeys(OTHER).hash("198.51.100.7"));
+        RateLimitKeys keys = new RateLimitKeys(KEY, true);
+        assertThat(keys.hash("198.51.100.7")).hasSize(32).isEqualTo(new RateLimitKeys(KEY, true).hash("198.51.100.7"));
+        assertThat(keys.hash("198.51.100.7")).isNotEqualTo(new RateLimitKeys(OTHER, true).hash("198.51.100.7"));
         assertThat(keys.hash("198.51.100.7")).isNotEqualTo(keys.hash("198.51.100.8"));
     }
 
@@ -29,15 +29,15 @@ class RateLimitKeysTest {
     @DisplayName("소금 없는 SHA-256 앞부분이 아니다 (IPv4·흔한 이메일을 되돌릴 수 없게)")
     void notPlainSha256() throws Exception {
         byte[] sha = MessageDigest.getInstance("SHA-256").digest("198.51.100.7".getBytes(StandardCharsets.UTF_8));
-        assertThat(new RateLimitKeys(KEY).hash("198.51.100.7")).isNotEqualTo(HexFormat.of().formatHex(sha, 0, 16));
+        assertThat(new RateLimitKeys(KEY, true).hash("198.51.100.7")).isNotEqualTo(HexFormat.of().formatHex(sha, 0, 16));
     }
 
     @Test
     @DisplayName("키가 32바이트보다 짧거나 base64가 아니면 켜지지 않는다. 비어 있으면(로컬) 켤 때마다 무작위 키")
     void keyRules() {
         String shortKey = Base64.getEncoder().encodeToString("too-short".getBytes(StandardCharsets.UTF_8));
-        assertThatThrownBy(() -> new RateLimitKeys(shortKey)).isInstanceOf(IllegalStateException.class);
-        assertThatThrownBy(() -> new RateLimitKeys("%%% not base64 %%%")).isInstanceOf(IllegalStateException.class);
-        assertThat(new RateLimitKeys("").hash("x")).isNotEqualTo(new RateLimitKeys("").hash("x"));
+        assertThatThrownBy(() -> new RateLimitKeys(shortKey, true)).isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> new RateLimitKeys("%%% not base64 %%%", true)).isInstanceOf(IllegalStateException.class);
+        assertThat(new RateLimitKeys("", true).hash("x")).isNotEqualTo(new RateLimitKeys("", true).hash("x"));
     }
 }

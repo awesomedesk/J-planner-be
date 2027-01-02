@@ -63,7 +63,7 @@ class AccountTicketScopeTest {
     /** 개발 중(필수가 아닐 때)에도 확인표가 있어야 하는 곳 */
     private static final Set<String> ALWAYS_REQUIRED = Set.of("GET /me/account-check", "POST /me/google/start");
 
-    private final AccountTickets tickets = new AccountTickets("");
+    private final AccountTickets tickets = new AccountTickets("", true);
     private final RateLimits rateLimits = mock(RateLimits.class);
     private final AuditLogger audit = mock(AuditLogger.class);
     private final SimpleMeterRegistry meters = new SimpleMeterRegistry();
@@ -118,6 +118,16 @@ class AccountTicketScopeTest {
     @DisplayName("같은 회원의 확인표는 모두 통과")
     void sameMember() throws Exception {
         assertThat(withResult(callAll(true, tickets.issue(B)), "통과")).hasSize(63);
+    }
+
+    @Test
+    @DisplayName("필수 설정이 켜졌는지 지표로: 켜짐 1, 꺼짐 0 — 서버를 켜면 바로 (08 13-8)")
+    void requiredGauge() {
+        for (boolean required : new boolean[] {true, false}) {
+            SimpleMeterRegistry registry = new SimpleMeterRegistry();
+            new AccountTicketCheck(tickets, new SecurityMetrics(registry), required);
+            assertThat(registry.get("jp.account.ticket.required").gauge().value()).isEqualTo(required ? 1 : 0);
+        }
     }
 
     @Test

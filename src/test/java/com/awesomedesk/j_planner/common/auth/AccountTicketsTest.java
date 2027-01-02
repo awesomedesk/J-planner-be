@@ -17,7 +17,7 @@ class AccountTicketsTest {
     private static final String KEY = key(1);
     private static final String NEXT_KEY = key(2);
 
-    private final AccountTickets tickets = new AccountTickets(KEY);
+    private final AccountTickets tickets = new AccountTickets(KEY, true);
 
     private static String key(int fill) {
         byte[] bytes = new byte[32];
@@ -52,7 +52,7 @@ class AccountTicketsTest {
             assertThat(tickets.check(7, value)).as(String.valueOf(value)).isEqualTo(UNREADABLE);
         }
         assertThat(IntStream.range(0, 64).mapToObj(i -> tickets.check(7, changed(ticket, i)))).containsOnly(UNREADABLE);
-        assertThat(new AccountTickets(NEXT_KEY).check(7, ticket)).isEqualTo(UNREADABLE);
+        assertThat(new AccountTickets(NEXT_KEY, true).check(7, ticket)).isEqualTo(UNREADABLE);
     }
 
     private static String changed(String ticket, int at) {
@@ -62,23 +62,23 @@ class AccountTicketsTest {
     @Test
     @DisplayName("키 교체: 쉼표로 적은 이전 키도 인정하고, 새 확인표는 첫 번째 키로 만든다")
     void keyRotation() {
-        AccountTickets rotated = new AccountTickets(NEXT_KEY + ", " + KEY);
+        AccountTickets rotated = new AccountTickets(NEXT_KEY + ", " + KEY, true);
 
         assertThat(rotated.check(7, tickets.issue(7))).isEqualTo(MATCH);
         assertThat(rotated.check(8, tickets.issue(7))).isEqualTo(CHANGED);
-        assertThat(new AccountTickets(NEXT_KEY).check(7, rotated.issue(7))).isEqualTo(MATCH);
+        assertThat(new AccountTickets(NEXT_KEY, true).check(7, rotated.issue(7))).isEqualTo(MATCH);
         assertThat(tickets.check(7, rotated.issue(7))).isEqualTo(UNREADABLE);
     }
 
     @Test
     @DisplayName("키가 비면 켤 때마다 무작위(로컬), 짧거나 base64가 아니면 켜지지 않고 오류에 키 값이 없다")
     void keys() {
-        AccountTickets random = new AccountTickets(" ");
+        AccountTickets random = new AccountTickets(" ", true);
         assertThat(random.check(7, random.issue(7))).isEqualTo(MATCH);
-        assertThat(new AccountTickets("").check(7, random.issue(7))).isEqualTo(UNREADABLE);
+        assertThat(new AccountTickets("", true).check(7, random.issue(7))).isEqualTo(UNREADABLE);
 
         for (String bad : new String[] {"c2hvcnQ=", "not base64!", KEY + ",c2hvcnQ=", KEY + ","}) {
-            assertThatIllegalStateException().isThrownBy(() -> new AccountTickets(bad))
+            assertThatIllegalStateException().isThrownBy(() -> new AccountTickets(bad, true))
                 .satisfies(e -> assertThat(e.toString() + e.getCause()).doesNotContain("c2hvcnQ", "not base64", KEY));
         }
     }
