@@ -146,6 +146,11 @@ class FilterErrorBoundaryTest {
     static class Filters {
 
         @Bean
+        java.time.Clock clock() {
+            return java.time.Clock.systemUTC();
+        }
+
+        @Bean
         ThrowingSessions throwingSessions() {
             return new ThrowingSessions();
         }

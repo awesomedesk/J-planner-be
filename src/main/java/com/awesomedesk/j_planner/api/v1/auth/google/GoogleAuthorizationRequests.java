@@ -18,6 +18,7 @@ import org.springframework.security.oauth2.core.endpoint.OAuth2AuthorizationRequ
  *       아니면 null → 401(로그인 검사) 또는 MeController가 403·409. 구글에서 계정을 고르게 {@code prompt=select_account}</li>
  *   <li>{@code GET /api/v1/me/reauth/google} (US-37): 구글이 연결된 회원의 재인증. {@code prompt=login}·{@code max_age=0}으로 구글에서 다시 로그인</li>
  * </ul>
+ * 연결·재인증은 이동 직전의 확인({@link GoogleStarts})이 있어야 한다 — 없으면 null → MeController가 {@code /me?error=GOOGLE_FAILED} (08 13-9).
  * state·nonce·PKCE(S256)·scope·redirect URI는 Spring Security 기본 구현이 넣는다 (등록 정보 {@link GoogleOidcConfig}).
  * 구글 설정이 없으면(로컬) null → {@link GoogleStartController}가 실패로 돌려보낸다.
  */
@@ -28,13 +29,16 @@ class GoogleAuthorizationRequests implements OAuth2AuthorizationRequestResolver 
 
     private final GoogleProperties properties;
     private final GoogleAccounts accounts;
+    private final GoogleStarts starts;
     private final DefaultOAuth2AuthorizationRequestResolver login;
     private final DefaultOAuth2AuthorizationRequestResolver connect;
     private final DefaultOAuth2AuthorizationRequestResolver reauth;
 
-    GoogleAuthorizationRequests(ClientRegistrationRepository clients, GoogleProperties properties, GoogleAccounts accounts) {
+    GoogleAuthorizationRequests(ClientRegistrationRepository clients, GoogleProperties properties, GoogleAccounts accounts,
+                                GoogleStarts starts) {
         this.properties = properties;
         this.accounts = accounts;
+        this.starts = starts;
         this.login = new DefaultOAuth2AuthorizationRequestResolver(clients, UNUSED_BASE_URI);
         this.connect = new DefaultOAuth2AuthorizationRequestResolver(clients, UNUSED_BASE_URI);
         this.connect.setAuthorizationRequestCustomizer(builder -> builder.additionalParameters(p -> p.put("prompt", "select_account")));
@@ -100,6 +104,9 @@ class GoogleAuthorizationRequests implements OAuth2AuthorizationRequestResolver 
         long userId;
         try {
             userId = AuthUserArgumentResolver.current().userId();
+            if (!starts.useReauth(request)) {
+                return null;
+            }
             accounts.checkReauth(userId);
         } catch (ApiException notAllowed) {
             return null;
@@ -118,6 +125,9 @@ class GoogleAuthorizationRequests implements OAuth2AuthorizationRequestResolver 
         long userId;
         try {
             AuthUser user = AuthUserArgumentResolver.current();
+            if (!starts.useConnect(request)) {
+                return null;
+            }
             accounts.checkConnect(user.userId(), request);
             userId = user.userId();
         } catch (ApiException notAllowed) {

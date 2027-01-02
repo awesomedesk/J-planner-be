@@ -1,11 +1,13 @@
 package com.awesomedesk.j_planner.config;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockingDetails;
 import static org.mockito.Mockito.verifyNoInteractions;
 
 import com.awesomedesk.j_planner.common.api.RequestLimits;
@@ -30,6 +32,12 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.boot.env.YamlPropertySourceLoader;
+import org.springframework.core.env.MapPropertySource;
+import org.springframework.core.env.MutablePropertySources;
+import org.springframework.core.env.StandardEnvironment;
+import org.springframework.core.io.ClassPathResource;
+import org.springframework.core.io.FileSystemResource;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -79,7 +87,7 @@ class AccountTicketScopeTest {
             assertThat(withResult(result, ErrorCode.ACCOUNT_CHANGED)).hasSize(46).doesNotContainAnyElementsOf(NOT_CHECKED);
             assertThat(withResult(result, "통과")).isEqualTo(new TreeSet<>(NOT_CHECKED));
         }
-        verifyNoInteractions(rateLimits, audit);
+        onlyUncheckedApisCounted(2);
         assertThat(meters.counter("jp.account.ticket.rejected", "reason", "CHANGED").count()).isEqualTo(92);
     }
 
@@ -92,7 +100,7 @@ class AccountTicketScopeTest {
             assertThat(withResult(result, ErrorCode.CLIENT_UPDATE_REQUIRED)).hasSize(46);
             assertThat(withResult(result, "통과")).isEqualTo(new TreeSet<>(NOT_CHECKED));
         }
-        verifyNoInteractions(rateLimits, audit);
+        onlyUncheckedApisCounted(2);
         assertThat(meters.counter("jp.account.ticket.rejected", "reason", "MISSING").count()).isEqualTo(46);
         assertThat(meters.counter("jp.account.ticket.rejected", "reason", "UNREADABLE").count()).isEqualTo(46);
     }
@@ -110,6 +118,36 @@ class AccountTicketScopeTest {
     @DisplayName("같은 회원의 확인표는 모두 통과")
     void sameMember() throws Exception {
         assertThat(withResult(callAll(true, tickets.issue(B)), "통과")).hasSize(63);
+    }
+
+    @Test
+    @DisplayName("실제 설정 파일: prd는 아무것도 적지 않으면 필수, tst는 이행 기간이라 필수 아님. 둘 다 키가 없으면 켜지지 않는다")
+    void profileDefaults() throws Exception {
+        assertThat(profile("prd", Map.of()).getProperty("app.account-ticket.required")).isEqualTo("true");
+        assertThat(profile("prd", Map.of("JP_ACCOUNT_TICKET_REQUIRED", "false")).getProperty("app.account-ticket.required")).isEqualTo("false");
+        assertThat(profile("tst", Map.of()).getProperty("app.account-ticket.required")).isEqualTo("false");
+        for (String name : new String[] {"prd", "tst"}) {
+            assertThatThrownBy(() -> profile(name, Map.of()).resolveRequiredPlaceholders("${app.account-ticket.key}"))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("JP_ACCOUNT_TICKET_KEY");
+        }
+    }
+
+    /** 앱과 같은 순서: 환경 변수 → 프로필 파일 → application.yml(이 시험에서는 main의 파일) */
+    private static StandardEnvironment profile(String name, Map<String, Object> env) throws Exception {
+        StandardEnvironment environment = new StandardEnvironment();
+        MutablePropertySources sources = environment.getPropertySources();
+        sources.forEach(source -> sources.remove(source.getName()));
+        sources.addLast(new MapPropertySource("env", env));
+        YamlPropertySourceLoader yaml = new YamlPropertySourceLoader();
+        yaml.load(name, new ClassPathResource("profile/application-" + name + ".yml")).forEach(sources::addLast);
+        yaml.load("common", new FileSystemResource("src/main/resources/application.yml")).forEach(sources::addLast);
+        return environment;
+    }
+
+    /** 요청 횟수를 쓴 것은 확인하지 않는 로그인 API 4개(GET /me, 이메일 확인 링크, 구글 이동 2개)뿐 — 막힌 46개는 0번 */
+    private void onlyUncheckedApisCounted(int rounds) {
+        assertThat(mockingDetails(rateLimits).getInvocations()).hasSize(4 * rounds);
+        verifyNoInteractions(audit);
     }
 
     private static Set<String> withResult(Map<String, Object> results, Object wanted) {

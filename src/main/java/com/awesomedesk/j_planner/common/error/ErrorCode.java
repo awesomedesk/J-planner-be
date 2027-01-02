@@ -40,6 +40,10 @@ public enum ErrorCode {
     TOO_MANY_REQUESTS(HttpStatus.TOO_MANY_REQUESTS, "요청이 너무 많습니다. 잠시 후 다시 시도하세요."),
     /** 요청 본문이 1MB를 넘음 — 본문을 읽지 않는다 (US-41) */
     CONTENT_TOO_LARGE(HttpStatus.CONTENT_TOO_LARGE, "요청이 너무 커요. 내용을 줄여 주세요."),
+    /** 다른 탭에서 계정이 바뀐 화면의 요청 — 확인표가 지금 로그인한 회원의 것이 아님 (08 13-9, D-171) */
+    ACCOUNT_CHANGED(HttpStatus.CONFLICT, "다른 계정으로 바뀌어 요청을 처리하지 않았어요."),
+    /** 확인표가 없거나 읽을 수 없음 — 예전 화면·깨진 값·바뀐 키 (08 13-9, 문구 D-158) */
+    CLIENT_UPDATE_REQUIRED(HttpStatus.PRECONDITION_REQUIRED, "이 화면은 예전 버전이라 쓸 수 없어요. 새로고침하면 저장하지 않은 내용이 사라질 수 있어요."),
     NOT_FOUND(HttpStatus.NOT_FOUND, "요청한 대상을 찾을 수 없습니다."),
     CATEGORY_NAME_DUPLICATED(HttpStatus.CONFLICT, "같은 이름의 카테고리가 이미 있습니다."),
     DEFAULT_CATEGORY_LOCKED(HttpStatus.CONFLICT, "'미지정' 카테고리는 이름·색을 바꾸거나 삭제·이동할 수 없습니다."),

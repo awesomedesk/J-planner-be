@@ -30,6 +30,9 @@ public class SecurityMetrics {
             }
         }
         registry.counter("jp.auth.breach_check_failed");
+        for (String reason : new String[] {"MISSING", "UNREADABLE", "CHANGED"}) {
+            registry.counter("jp.account.ticket.rejected", "reason", reason);
+        }
     }
 
     /**
@@ -51,6 +54,11 @@ public class SecurityMetrics {
     /** @param rule 08 13-8 '요청 제한 rule 값' 표의 값 (감사 기록 detail.rule과 같게) */
     public void rateLimited(String rule) {
         registry.counter("jp.ratelimit.rejected", "rule", rule).increment();
+    }
+
+    /** @param reason MISSING(개발 중 통과시킨 것도) / UNREADABLE / CHANGED (08 13-9) */
+    public void accountTicketRejected(String reason) {
+        registry.counter("jp.account.ticket.rejected", "reason", reason).increment();
     }
 
     /** 유출 비밀번호 확인(HIBP)에 닿지 못해 확인 없이 진행 (D-076) */

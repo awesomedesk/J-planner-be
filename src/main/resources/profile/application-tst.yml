@@ -9,6 +9,7 @@
 #   JP_MAIL_CAPTURE_URL  계정 메일을 받는 시험용 메일함(Mailpit) 주소, 서버 안·사설망만 (#333, 예 http://mailpit:8025) — 기본값 없음. 실제 메일은 보내지 않고 링크를 로그에 남기지 않는다
 #   JP_TRUSTED_PROXIES  앞단 프록시(Caddy/nginx) 주소 CIDR, 쉼표 목록 (US-41, 예 10.0.0.2/32) — 기본값 없음. 프록시가 없으면 빈 값으로 명시
 #   JP_RATELIMIT_KEY  요청 제한 키 HMAC 비밀 키 (US-41, base64 32바이트 이상, 예: openssl rand -base64 32) — 기본값 없음
+#   JP_ACCOUNT_TICKET_KEY  확인표 HMAC 비밀 키 (#539, base64 32바이트 이상, 예: openssl rand -base64 32) — 기본값 없음. 교체할 때는 "새 키,이전 키"
 #   JP_MANAGEMENT_ADDRESS  관리 포트(Actuator health·prometheus)를 묶을 사설 주소 (US-41, 예 10.0.0.3) — 기본값 없음. JP_MANAGEMENT_PORT 기본 8081
 #   JP_DATA_KEY  일기·메모 암호화 키 (US-41, base64 32바이트, 예: openssl rand -base64 32) — 기본값 없음. 잃으면 되돌릴 수 없으니 서버 밖에 따로 보관
 #   JP_LOG_RETENTION_DAYS  파일 로그 보관 일수, 1 이상 (#493, 기본 30)
@@ -49,6 +50,8 @@ app:
     trusted-proxies: ${JP_TRUSTED_PROXIES}
   ratelimit:
     key: ${JP_RATELIMIT_KEY}
+  account-ticket:
+    key: ${JP_ACCOUNT_TICKET_KEY}
   crypto:
     data-key: ${JP_DATA_KEY}
   web:

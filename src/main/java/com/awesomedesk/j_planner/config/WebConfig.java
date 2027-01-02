@@ -1,6 +1,7 @@
 package com.awesomedesk.j_planner.config;
 
 import com.awesomedesk.j_planner.common.api.RequestLimits;
+import com.awesomedesk.j_planner.common.auth.AccountTicketCheck;
 import com.awesomedesk.j_planner.common.auth.AuthUserArgumentResolver;
 import com.awesomedesk.j_planner.common.auth.SessionPolicyInterceptor;
 import java.util.List;
@@ -24,6 +25,7 @@ public class WebConfig implements WebMvcConfigurer {
 
     /** WebMvcTest(컨트롤러만 띄우는 테스트)에는 없으므로 있을 때만 */
     private final ObjectProvider<SessionPolicyInterceptor> sessionPolicy;
+    private final ObjectProvider<AccountTicketCheck> accountTicket;
     private final ObjectProvider<RequestLimits> requestLimits;
 
     @Override
@@ -33,10 +35,11 @@ public class WebConfig implements WebMvcConfigurer {
         registry.addInterceptor(noStore).addPathPatterns("/api/**");
         // 로그인 검사(401)는 Spring Security(SecurityConfig). 여기서는 세션 규칙(최대 30일·정지 확인)만
         sessionPolicy.ifAvailable(policy -> registry.addInterceptor(policy).addPathPatterns("/api/**").excludePathPatterns("/api/v1/health", "/api/v1/auth/**"));
-        requestLimits.ifAvailable(limits -> {
-            registry.addInterceptor(limits.bodySize()).addPathPatterns("/api/**");
-            registry.addInterceptor(limits.perUser()).addPathPatterns("/api/**").excludePathPatterns("/api/v1/health", "/api/v1/auth/**");
-        });
+        requestLimits.ifAvailable(limits -> registry.addInterceptor(limits.bodySize()).addPathPatterns("/api/**"));
+        // 계정이 바뀐 화면은 바뀐 회원의 요청 횟수를 쓰기 전에 막는다 (08 13-9)
+        accountTicket.ifAvailable(check -> registry.addInterceptor(check.interceptor()).addPathPatterns("/api/**").excludePathPatterns("/api/v1/health", "/api/v1/auth/**"));
+        requestLimits.ifAvailable(limits ->
+            registry.addInterceptor(limits.perUser()).addPathPatterns("/api/**").excludePathPatterns("/api/v1/health", "/api/v1/auth/**"));
     }
 
     @Override

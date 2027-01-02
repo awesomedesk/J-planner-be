@@ -3,6 +3,7 @@ package com.awesomedesk.j_planner.api.v1.auth.google;
 import com.awesomedesk.j_planner.common.auth.DeviceSessions;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import java.time.Clock;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
@@ -76,9 +77,14 @@ public class GoogleOidcConfig {
     }
 
     @Bean
+    public GoogleStarts googleStarts(Clock clock, @Value("${app.account-ticket.required:true}") boolean required) {
+        return new GoogleStarts(clock, required);
+    }
+
+    @Bean
     GoogleAuthorizationRequests googleAuthorizationRequests(ClientRegistrationRepository googleClientRegistrations, GoogleProperties properties,
-                                                            GoogleAccounts accounts) {
-        return new GoogleAuthorizationRequests(googleClientRegistrations, properties, accounts);
+                                                            GoogleAccounts accounts, GoogleStarts starts) {
+        return new GoogleAuthorizationRequests(googleClientRegistrations, properties, accounts, starts);
     }
 
     @Bean

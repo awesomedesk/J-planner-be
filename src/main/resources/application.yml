@@ -63,6 +63,12 @@ app:
   # 요청 제한 Redis 키의 대상 해시 HMAC 비밀 키 (US-41, base64 32바이트 이상). 로컬은 비워 두면 켤 때마다 무작위 — tst·prd는 JP_RATELIMIT_KEY 필수
   ratelimit:
     key: ${JP_RATELIMIT_KEY:}
+  # 확인표: 다른 탭에서 계정이 바뀐 화면의 조회·저장을 막는다 (08 13-9, D-171). 키는 base64 32바이트 이상, 쉼표로 이전 키를 뒤에 적으면 함께 인정.
+  # 로컬은 비워 두면 켤 때마다 무작위(다시 켜면 열린 화면은 새로고침) — tst·prd는 JP_ACCOUNT_TICKET_KEY 필수
+  # required=false: FE가 확인표를 붙이기 전까지 로컬·tst에서 없는 요청을 통과. prd는 true (application-prd.yml)
+  account-ticket:
+    key: ${JP_ACCOUNT_TICKET_KEY:}
+    required: ${JP_ACCOUNT_TICKET_REQUIRED:false}
   # 일기·메모 내용 암호화 키 (US-41, AES-256 = base64 32바이트). 키를 잃으면 되돌릴 수 없다 — tst·prd는 JP_DATA_KEY 필수, 로컬은 application-local.yml
   crypto:
     data-key: ${JP_DATA_KEY:}
