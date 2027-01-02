@@ -11,7 +11,7 @@
 |---|---|
 | `ops/qa-env/qa-env.sh up` | `main` 커밋을 따로 풀어 빌드 → 전용 MySQL 8.4·Redis 8.2 → 빈 DB 확인 → 서버(마이그레이션 적용) |
 | `ops/qa-env/qa-env.sh test` | `up`과 별도인 임시 컨테이너에서 전체 테스트와 DB 권한 확인(아래). 끝나거나 실패하거나 Ctrl+C를 누르면 스스로 지움 |
-| `ops/qa-env/qa-env.sh stop-check` | 임시 MySQL 2대에서 감사 기록 정리 중지 확인 시험(아래). 끝나면 스스로 지움. **아직 실행하지 않았다** |
+| `ops/qa-env/qa-env.sh stop-check` | 임시 MySQL 2대에서 감사 기록 정리 중지 확인 시험(아래). 끝나면 스스로 지움. 2027-01-02에 8가지 통과, 약 4분 30초 |
 | `ops/qa-env/qa-env.sh down` | 위 셋이 만들어 남아 있는 것만 지움. 여러 번 실행해도 된다 |
 | `ops/qa-env/mock-test.sh` | 모의 검증 (Docker·DB·서버를 쓰지 않음). 묶음 6개를 동시에 돌린다 |
 

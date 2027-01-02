@@ -1,7 +1,7 @@
 # shellcheck shell=bash disable=SC2016
 # 감사 기록 정리를 멈추고 확인하는 절차의 시험 (#563, D-179). qa-env.sh stop-check가 읽어 들인다 — 혼자 실행하지 않는다.
 #
-# **아직 한 번도 실행하지 않았다.** qa-env.sh가 방금 만든 임시 MySQL 2대에만 연결한다.
+# qa-env.sh가 방금 만든 임시 MySQL 2대에만 연결한다.
 # 안내서는 db/grants/README.md '정리 멈추기'. 아래 STOP_*_SQL은 안내서의 SQL과 같은 글이어야 한다 (줄바꿈만 다름).
 # 하나라도 어긋나면 fail로 바로 멈춘다 — 실패를 '통과'나 '건너뜀'으로 바꾸지 않는다.
 
