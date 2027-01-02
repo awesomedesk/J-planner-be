@@ -67,10 +67,10 @@ app:
     key: ${JP_RATELIMIT_KEY:}
   # 확인표: 다른 탭에서 계정이 바뀐 화면의 조회·저장을 막는다 (08 13-9, D-171). 키는 base64 32바이트 이상, 쉼표로 이전 키를 뒤에 적으면 함께 인정.
   # 로컬은 비워 두면 켤 때마다 무작위(다시 켜면 열린 화면은 새로고침) — tst·prd는 JP_ACCOUNT_TICKET_KEY 필수
-  # required=false: FE가 확인표를 붙이기 전까지 로컬·tst에서 없는 요청을 통과. prd는 true (application-prd.yml)
+  # 확인표가 없는 요청은 428 (로컬·tst·prd 모두). 문제가 생겼을 때만 JP_ACCOUNT_TICKET_REQUIRED=false로 낮추면 없는 요청을 통과시키고 센다
   account-ticket:
     key: ${JP_ACCOUNT_TICKET_KEY:}
-    required: ${JP_ACCOUNT_TICKET_REQUIRED:false}
+    required: ${JP_ACCOUNT_TICKET_REQUIRED:true}
   # 일기·메모 내용 암호화 키 (US-41, AES-256 = base64 32바이트). 키를 잃으면 되돌릴 수 없다 — tst·prd는 JP_DATA_KEY 필수, 로컬은 application-local.yml
   crypto:
     data-key: ${JP_DATA_KEY:}

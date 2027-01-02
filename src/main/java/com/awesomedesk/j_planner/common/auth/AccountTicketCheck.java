@@ -17,7 +17,7 @@ import org.springframework.web.servlet.HandlerInterceptor;
  * 컨트롤러에 가기 전에 409, 없거나 읽을 수 없으면 428 — 자료를 읽거나 저장하지 않고, 바뀐 회원의 요청 횟수·감사 기록도 남기지 않는다.
  * <ul>
  *   <li>로그인이 필요한 API는 <b>기본으로 확인한다</b>. {@code /auth/**}·{@code /health}는 WebConfig가 빼고, 나머지 예외는 {@link #NOT_CHECKED}뿐</li>
- *   <li>{@code app.account-ticket.required=false}(FE가 확인표를 붙이기 전까지의 로컬·tst)면 <b>없는</b> 요청만 통과시키고 센다</li>
+ *   <li>기본은 필수. 문제가 생겨 {@code app.account-ticket.required=false}로 낮추면 <b>없는</b> 요청만 통과시키고 센다</li>
  * </ul>
  * 이 클래스 자체는 인터셉터가 아니다 (WebMvcTest에 끌려 들어가지 않게, {@code RequestLimits}와 같음).
  */

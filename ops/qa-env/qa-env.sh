@@ -32,6 +32,7 @@ DIR=""          # 이번 실행의 폴더: $ROOT/up 또는 $ROOT/test
 PW=""           # 이번 실행의 비밀번호 (이 셸 안에만)
 MYSQL_PORT=""
 REDIS_PORT=""
+TICKET=""       # 로그인한 가짜 회원의 확인표 (X-JP-Account-Ticket, #539)
 DB=mysql        # SQL을 보낼 컨테이너: mysql 또는 mysql-sysdate (check_sysdate_is_now에서만)
 
 say() { printf '%s\n' "$*"; }
@@ -414,18 +415,19 @@ start_grant_server() { # $1 = 계정
   [ "$(mysql_query "SELECT COUNT(*) FROM information_schema.processlist WHERE user = '$1'")" -gt 0 ] || fail "서버가 $1 계정으로 연결하지 않았습니다"
 }
 
-# 본문은 표준 입력, CSRF 토큰은 파일로 — 명령 인자에 비밀번호·토큰이 보이지 않게. -q: 사용자 .curlrc를 읽지 않는다
+# 본문은 표준 입력, CSRF 토큰과 확인표는 파일로 — 명령 인자에 비밀번호·토큰이 보이지 않게. 응답 본문은 http-body에. -q: 사용자 .curlrc를 읽지 않는다
 http() { # $1 = 메서드, $2 = 경로, $3 = 기대하는 상태 코드, $4 = 본문
   local code
-  printf 'X-XSRF-TOKEN: %s\n' "$(awk '$6 == "__Host-XSRF-TOKEN" { print $7 }' "$DIR/cookies" 2>/dev/null)" > "$DIR/csrf-header"
-  code="$(printf '%s' "${4:-}" | curl -q -sS --noproxy '*' --max-time 20 -o /dev/null -w '%{http_code}' -b "$DIR/cookies" -c "$DIR/cookies" \
-    -H "@$DIR/csrf-header" -H 'Content-Type: application/json' -X "$1" --data-binary @- "http://127.0.0.1:$SERVER_PORT/api/v1$2")" \
+  printf 'X-XSRF-TOKEN: %s\n' "$(awk '$6 == "__Host-XSRF-TOKEN" { print $7 }' "$DIR/cookies" 2>/dev/null)" > "$DIR/headers"
+  [ -z "$TICKET" ] || printf 'X-JP-Account-Ticket: %s\n' "$TICKET" >> "$DIR/headers"
+  code="$(printf '%s' "${4:-}" | curl -q -sS --noproxy '*' --max-time 20 -o "$DIR/http-body" -w '%{http_code}' -b "$DIR/cookies" -c "$DIR/cookies" \
+    -H "@$DIR/headers" -H 'Content-Type: application/json' -X "$1" --data-binary @- "http://127.0.0.1:$SERVER_PORT/api/v1$2")" \
     || fail "$1 $2 요청을 보내지 못했습니다"
   [ "$code" = "$3" ] || fail "$1 $2 응답이 $code 입니다 ($3 이어야 함)"
 }
 write() { http GET /auth/csrf 204; http "$@"; } # 로그인하면 CSRF 토큰이 바뀌므로 매번 새로 받는다
 
-# 앱으로 가입 → 인증 → 로그인 → 메모 → 재인증 → 탈퇴 (가짜 회원)
+# 앱으로 가입 → 인증 → 로그인 → 확인표 → 메모 → 재인증 → 탈퇴 (가짜 회원)
 check_app_flow() {
   local email=qa-grant@example.com password token
   password="$(openssl rand -hex 16)"
@@ -435,13 +437,17 @@ check_app_flow() {
   [ -n "$token" ] || fail "가짜 메일에서 가입 인증 링크를 찾지 못했습니다"
   write POST /auth/signup/verify 201 "{\"token\":\"$token\"}"
   write POST /auth/login 200 "{\"email\":\"$email\",\"password\":\"$password\"}"
+  write POST /memos 428 '{"title":"QA","content":"QA"}' # 로컬 기본 설정에서 확인표가 없으면 막힌다 (#539)
+  http GET /me 200
+  TICKET="$(sed -n 's/.*"accountTicket":"\([A-Za-z0-9_-]*\)".*/\1/p' "$DIR/http-body")"
+  [ -n "$TICKET" ] || fail "GET /me에서 확인표를 받지 못했습니다"
   write POST /memos 201 '{"title":"QA","content":"QA"}'
   write POST /me/reauth 204 "{\"password\":\"$password\"}"
   write DELETE /me 204
   [ "$(mysql_query "SELECT COUNT(*) FROM jp.users WHERE email = '$email'")" = 0 ] || fail "탈퇴한 회원이 남아 있습니다"
   [ "$(mysql_query "SELECT COUNT(DISTINCT event) FROM jp.audit_logs WHERE event IN ('SIGNUP_COMPLETED', 'LOGIN', 'ACCOUNT_DELETED')")" = 3 ] \
     || fail "가입·로그인·탈퇴 감사 기록이 빠졌습니다"
-  say "  앱을 jp_app으로: 가입·로그인·메모·탈퇴 됨, 감사 기록 남음"
+  say "  앱을 jp_app으로: 가입·로그인·메모·탈퇴 됨, 확인표 없는 저장은 428, 감사 기록 남음"
 }
 
 # db/grants/README.md의 배포 순서를 그대로 밟는다

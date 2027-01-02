@@ -138,6 +138,6 @@ mysql -u jplanner -p jp -e "DELETE FROM password_credentials WHERE user_id = (SE
 
 ### 서버·테스트
 ```bash
-./gradlew bootRun   # http://localhost:8080 (Swagger UI: /swagger-ui.html)
+./gradlew bootRun   # http://localhost:8080 (Swagger UI: /swagger-ui.html — 로그인이 필요한 API는 GET /me의 accountTicket을 X-JP-Account-Ticket에 넣어야 한다, 없으면 428)
 ./gradlew test      # MySQL·Redis가 켜져 있어야 한다
 ```
