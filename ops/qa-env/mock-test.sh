@@ -135,10 +135,16 @@ cat > "$T/bin/curl" <<'D'
 printf '%s\n' "$*" >> "$MOCK/curl.log"
 url="${!#}"
 case "$url" in */health) ls "$MOCK"/server*.cwd >/dev/null 2>&1; exit ;; esac
-while [ $# -gt 0 ]; do case "$1" in -c) jar="$2" ;; -X) method="$2" ;; esac; shift; done
+while [ $# -gt 0 ]; do case "$1" in -c) jar="$2" ;; -X) method="$2" ;; -o) out="$2" ;; -H) case "$2" in @*) headers="${2#@}" ;; esac ;; esac; shift; done
 printf '127.0.0.1\tFALSE\t/\tTRUE\t0\t__Host-XSRF-TOKEN\tmock-csrf\n' > "$jar"
 [ "$method" = GET ] || { cat; echo; } >> "$MOCK/bodies"
 [ ! -e "$MOCK/api-fails" ] || { printf 500; exit 0; }
+# 진짜 서버처럼: 로그인이 필요한 API는 확인표가 없으면 428 (#539)
+case "$method $url" in
+  "GET "*"/me") printf '{"email":"qa@example.com","accountTicket":"%s"}' "$(cat "$MOCK/no-ticket" 2>/dev/null || echo mock-ticket)" > "$out"; printf 200; exit 0 ;;
+  *"/memos"|*"/me"|*"/me/reauth")
+    if [ ! -e "$MOCK/ticket-optional" ] && ! grep -qx 'X-JP-Account-Ticket: mock-ticket' "$headers"; then printf 428; exit 0; fi ;;
+esac
 case "$method $url" in
   *"/signup") printf 202 ;;
   *"/login") printf 200 ;;
@@ -270,7 +276,7 @@ check "--sysdate-is-now MySQL은 포트를 열지 않음" not grep -qE '^run .* 
 check "--sysdate-is-now MySQL도 메모리에만" grep -qE '^run .*--tmpfs /var/lib/mysql.*--sysdate-is-now' "$MOCK/docker.log"
 check "정리 확인을 알림" grep -q '최근 기록은 남음' "$T/out"
 check "메일의 토큰으로 인증" grep -q '"token":"mock-mail-token"' "$MOCK/bodies"
-check "회원 비밀번호·토큰이 명령 인자에 없음" not grep -qE 'password|mock-mail-token|mock-csrf' "$MOCK/curl.log"
+check "회원 비밀번호·토큰이 명령 인자에 없음" not grep -qE 'password|mock-mail-token|mock-csrf|mock-ticket' "$MOCK/curl.log"
 
 fresh; qa up; SERVER="$(cat "$T/.jp-qa/up/server.pid")"
 check "up이 켜져 있어도 권한 확인까지 통과" qa test
@@ -293,6 +299,8 @@ grants_stop grant-fails 1 "권한 SQL 실패"
 grants_stop installed "12 0" "마이그레이션이 덜 됨"
 grants_stop events 2 "감사 기록이 빠짐"
 grants_stop api-fails 1 "가입 요청 실패"
+grants_stop ticket-optional 1 "확인표 없이 저장됨"
+grants_stop no-ticket "" "GET /me가 확인표를 주지 않음"
 fi
 
 if [ "$PART" = purge ]; then

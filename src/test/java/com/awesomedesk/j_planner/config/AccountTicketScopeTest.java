@@ -60,7 +60,7 @@ class AccountTicketScopeTest {
         "POST /auth/password/forgot", "POST /auth/password/reset", "GET /auth/google", "GET /auth/google/signup", "POST /auth/google/signup",
         "GET /auth/google/callback", "GET /me", "POST /me/email/verify",
         "GET /me/identities/google/connect", "GET /me/reauth/google");
-    /** 개발 중(필수가 아닐 때)에도 확인표가 있어야 하는 곳 */
+    /** 필수를 껐을 때에도 확인표가 있어야 하는 곳 */
     private static final Set<String> ALWAYS_REQUIRED = Set.of("GET /me/account-check", "POST /me/google/start");
 
     private final AccountTickets tickets = new AccountTickets("", true);
@@ -106,7 +106,7 @@ class AccountTicketScopeTest {
     }
 
     @Test
-    @DisplayName("개발 단계(필수 아님): 없으면 통과시키고 센다. 전용 확인·구글 시작은 428, 깨진 값은 모두 428")
+    @DisplayName("필수를 껐을 때(문제가 생겨 되돌린 경우): 없으면 통과시키고 센다. 전용 확인·구글 시작은 428, 깨진 값은 모두 428")
     void optional() throws Exception {
         assertThat(withResult(callAll(false, null), ErrorCode.CLIENT_UPDATE_REQUIRED)).isEqualTo(new TreeSet<>(ALWAYS_REQUIRED));
         assertThat(meters.counter("jp.account.ticket.rejected", "reason", "MISSING").count()).isEqualTo(46);
@@ -131,11 +131,12 @@ class AccountTicketScopeTest {
     }
 
     @Test
-    @DisplayName("실제 설정 파일: prd는 아무것도 적지 않으면 필수, tst는 이행 기간이라 필수 아님. 둘 다 키가 없으면 켜지지 않는다")
+    @DisplayName("실제 설정 파일: 로컬·tst·prd 모두 아무것도 적지 않으면 필수, 문제가 생기면 false로 낮출 수 있다. tst·prd는 키가 없으면 켜지지 않는다")
     void profileDefaults() throws Exception {
-        assertThat(profile("prd", Map.of()).getProperty("app.account-ticket.required")).isEqualTo("true");
-        assertThat(profile("prd", Map.of("JP_ACCOUNT_TICKET_REQUIRED", "false")).getProperty("app.account-ticket.required")).isEqualTo("false");
-        assertThat(profile("tst", Map.of()).getProperty("app.account-ticket.required")).isEqualTo("false");
+        for (String name : new String[] {"local", "tst", "prd"}) {
+            assertThat(profile(name, Map.of()).getProperty("app.account-ticket.required")).as(name).isEqualTo("true");
+            assertThat(profile(name, Map.of("JP_ACCOUNT_TICKET_REQUIRED", "false")).getProperty("app.account-ticket.required")).as(name).isEqualTo("false");
+        }
         for (String name : new String[] {"prd", "tst"}) {
             assertThatThrownBy(() -> profile(name, Map.of()).resolveRequiredPlaceholders("${app.account-ticket.key}"))
                 .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("JP_ACCOUNT_TICKET_KEY");
