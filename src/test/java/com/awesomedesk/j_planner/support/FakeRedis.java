@@ -161,7 +161,7 @@ public class FakeRedis implements AutoCloseable {
         String key = c.size() > 1 ? c.get(1) : null;
         return switch (c.getFirst().toUpperCase()) {
             case "PING" -> "PONG";
-            case "SELECT", "CLIENT" -> OK;
+            case "AUTH", "SELECT", "CLIENT" -> OK; // AUTH: 비밀번호를 건 환경(qa-env.sh)에서도 연결되게. 값은 확인하지 않는다
             case "INFO" -> "redis_version:8.2.0\r\n";
             case "HSET", "HMSET" -> {
                 for (int i = 2; i < c.size(); i += 2) {
