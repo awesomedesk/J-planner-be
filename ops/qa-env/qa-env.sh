@@ -3,7 +3,8 @@
 #
 #   qa-env.sh up     전용 MySQL·Redis + BE main 서버 (127.0.0.1:18080)
 #   qa-env.sh test   따로 만든 임시 MySQL·Redis에서 전체 테스트와 DB 권한 확인, 끝나면 스스로 지움
-#   qa-env.sh down   위 둘이 만들어 남아 있는 것만 지움
+#   qa-env.sh stop-check  임시 MySQL 2대에서 감사 기록 정리 중지 확인 시험 (#563), 끝나면 스스로 지움
+#   qa-env.sh down   위 셋이 만들어 남아 있는 것만 지움
 #
 # 지키는 것
 #  - 데이터는 컨테이너 메모리(tmpfs)에만. 볼륨 없음. 비밀번호는 실행할 때마다 새로 만들고 파일·화면·명령 인자에 쓰지 않는다
@@ -38,7 +39,7 @@ fail() { printf '멈춤: %s\n' "$*" >&2; exit 1; }
 
 # ------------------------------------------------------------------ 준비
 
-prepare() { # $1 = up | test
+prepare() { # $1 = up | test (stop-check도 test)
   local cmd
   for cmd in docker git tar java openssl curl lsof; do
     command -v "$cmd" >/dev/null || fail "$cmd 명령이 없습니다"
@@ -196,6 +197,7 @@ teardown() {
   stop_server
   remove_container mysql
   remove_container mysql-sysdate
+  remove_container mysql-other
   remove_container redis
   rm -rf -- "${DIR:?}"
 }
@@ -558,10 +560,14 @@ down() {
 case "${1:-}" in
   up) up ;;
   test) run_test ;;
+  stop-check)
+    # shellcheck source=ops/qa-env/stop-check.sh
+    . "$(dirname "$SELF")/stop-check.sh"
+    run_stop_check ;;
   down) down ;;
   __server) run_server "$2" ;;
   __grant_server) run_grant_server "$2" "$3" ;;
   __test) run_gradle_test ;;
   __jar) run_gradle_jar ;;
-  *) sed -n '2,6p' "$0"; exit 2 ;;
+  *) sed -n '2,7p' "$0"; exit 2 ;;
 esac
